@@ -34,6 +34,7 @@ _git_shadow() {
         completion) _arguments '1: :_git_shadow_completion_subcommands' '(-h --help)'{-h,--help}'[show usage]' ;;
         push|re-anchor) _arguments '*:branch:__git_refs2' '(-h --help)'{-h,--help}'[show usage]' ;;
         version|install-hooks) _arguments '(-h --help)'{-h,--help}'[show usage]' ;;
+        init)       _arguments '--yes[adopt the detected remote default without prompting]' '--no-prompt[warn only; never prompt or write]' '(-h --help)'{-h,--help}'[show usage]' ;;
       esac
       ;;
   esac
@@ -44,6 +45,7 @@ _git_shadow_commands() {
   commands=(
     'version:show the current git-shadow version'
     'install-hooks:install pre-commit and pre-push git hooks'
+    'init:one-shot repo onboarding'
     'doctor:run diagnostic checks on the environment and repository'
     'status:show publishable/public-ahead/diverged state'
     'commit:split staged changes into public and [MEMORY] commits'

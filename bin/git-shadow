@@ -33,6 +33,7 @@ Diff-sync utilities for public/@local branch pairs.
 Commands:
   git shadow version [<ignored>...]
   git shadow install-hooks [<ignored>...]
+  git shadow init [--yes|--no-prompt] [<ignored>...]
   git shadow doctor [--fix]
   git shadow status [--json]
   git shadow commit (-m <message>|-m<message>|--message <message>|<message>)

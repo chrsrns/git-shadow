@@ -132,6 +132,9 @@ Published code must be:
 ## Preferred workflow
 
 ```bash
+# 0. On a fresh clone or fork, onboard in one shot (from a checkout of the public base)
+git shadow init
+
 # 1. Keep the local base up to date
 git shadow base sync
 

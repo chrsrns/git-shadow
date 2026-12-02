@@ -27,6 +27,9 @@ Notation: `⊥` = do not; `X ← Y` = X is set from Y.
 ### Typical workflow
 
 ```bash
+# one-time setup on a fresh clone or fork (from a checkout of the public base)
+git shadow init
+
 # keep local base current
 git shadow base sync
 

@@ -14,10 +14,13 @@ complete -c git-shadow -f
 # Top-level commands
 # ---------------------------------------------------------------------------
 
-set -l top_cmds version install-hooks doctor status commit show annotations local completion feature base re-anchor push check config agents
+set -l top_cmds version install-hooks init doctor status commit show annotations local completion feature base re-anchor push check config agents
 
 complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a version              -d "show the current version"
 complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a install-hooks        -d "install pre-commit and pre-push git hooks"
+complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a init                 -d "one-shot repo onboarding"
+complete -c git-shadow -n "__fish_seen_subcommand_from init" -l yes       -d "adopt the detected remote default without prompting"
+complete -c git-shadow -n "__fish_seen_subcommand_from init" -l no-prompt -d "warn only; never prompt or write"
 complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a doctor               -d "run diagnostic checks on the environment"
 complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a status               -d "show publishable/public-ahead/diverged state"
 complete -c git-shadow -n "not __fish_seen_subcommand_from $top_cmds" -a commit               -d "split staged changes into public and [MEMORY] commits"

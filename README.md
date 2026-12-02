@@ -157,7 +157,17 @@ LOCAL_SUFFIX="@local"
 
 ---
 
-## 3 Install the pre-commit hook
+## 3 Set up the repository
+
+One command, run from a checkout of the public base branch (or its `@local` counterpart):
+
+```bash
+git shadow init            # --yes adopts the detected remote default without prompting
+```
+
+`init` checks `PUBLIC_BASE_BRANCH` against the remote's default branch (`origin/HEAD`), installs the hooks below, creates `<base>@local` with an initial `[CHECKPOINT]`, and syncs the agents block. It leaves `AGENTS.local.md` uncommitted on `<base>@local` — `git commit -m "[MEMORY] agents"` it (or ignore it) before the next mutating op.
+
+Or step by step:
 
 ```bash
 git shadow install-hooks

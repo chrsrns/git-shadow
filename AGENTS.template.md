@@ -43,6 +43,9 @@ Use **git shadow** to keep thinking work in `@local` and clean work in public br
 ### Typical workflow
 
 ```bash
+# one-time setup on a fresh clone or fork (from a checkout of the public base)
+git shadow init
+
 # keep the local base current
 git shadow base sync
 

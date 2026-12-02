@@ -41,7 +41,7 @@ _git_shadow() {
 
   # Complete top-level command
   if [[ $pos -le 0 ]]; then
-    mapfile -t COMPREPLY < <(compgen -W "version install-hooks doctor status commit show annotations local completion feature base re-anchor push check config agents help -h --help" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "version install-hooks init doctor status commit show annotations local completion feature base re-anchor push check config agents help -h --help" -- "$cur")
     return
   fi
 
@@ -90,6 +90,9 @@ _git_shadow() {
       ;;
     doctor)
       mapfile -t COMPREPLY < <(compgen -W "--fix -h --help" -- "$cur")
+      ;;
+    init)
+      mapfile -t COMPREPLY < <(compgen -W "--yes --no-prompt -h --help" -- "$cur")
       ;;
     status)
       mapfile -t COMPREPLY < <(compgen -W "--json -h --help" -- "$cur")

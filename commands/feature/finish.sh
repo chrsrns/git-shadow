@@ -164,6 +164,29 @@ finish_check_feature_worktree() {
     ui_info  "Commit, move, or delete them, then retry; or keep it with --keep-worktree."
     return 1
   fi
+
+  # A gitignored .git-shadow/ hides hand-created sidecars from both the
+  # classifier and the untracked enum, and 'git worktree remove' silently
+  # deletes ignored files. Refuse on anything under it absent from the
+  # worktree's index (V334).
+  if [[ -d "$FINISH_WORKTREE/.git-shadow" ]]; then
+    local -a shadow_paths=()
+    local spath
+    while IFS= read -r spath; do
+      [[ -n "$spath" ]] && shadow_paths+=("$spath")
+    done < <(
+      cd "$FINISH_WORKTREE" \
+        && comm -23 \
+          <(find .git-shadow -type f -print | LC_ALL=C sort) \
+          <(git ls-files -- .git-shadow | LC_ALL=C sort)
+    )
+    if [[ ${#shadow_paths[@]} -gt 0 ]]; then
+      ui_error "Feature worktree '$FINISH_WORKTREE' contains uncommitted files under '.git-shadow/' that removal would silently delete:"
+      printf '  %s\n' "${shadow_paths[@]}" >&2
+      ui_info  "Commit them ('git add -f' + a '[MEMORY]' commit), or remove them, then retry; or keep it with --keep-worktree."
+      return 1
+    fi
+  fi
   return 0
 }
 

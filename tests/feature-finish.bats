@@ -1245,3 +1245,32 @@ SH
   run git shadow feature finish test-feature --no-pull
   [ "$status" -eq 0 ]
 }
+
+@test "feature finish refuses on uncommitted files under worktree .git-shadow/" {
+  # Ignore .git-shadow/ the way the toolkit repo's own .gitignore does —
+  # ignored files are invisible to the dirt classifier and the untracked
+  # enum, and 'git worktree remove' silently deletes them.
+  echo ".git-shadow/" >> .git/info/exclude
+  git checkout -q "main@local"
+  git worktree add -q "$TEST_DIR/wt-feat" "test-feature@local"
+  mkdir -p "$TEST_DIR/wt-feat/.git-shadow/patches"
+  echo "hand-made" > "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch"
+
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".git-shadow/"* ]]
+  [ -f "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch" ]
+}
+
+@test "feature finish ignores index-committed files under worktree .git-shadow/" {
+  echo ".git-shadow/" >> .git/info/exclude
+  git checkout -q "main@local"
+  git worktree add -q "$TEST_DIR/wt-feat" "test-feature@local"
+  mkdir -p "$TEST_DIR/wt-feat/.git-shadow/patches"
+  echo "kept" > "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch"
+  git -C "$TEST_DIR/wt-feat" add -f ".git-shadow/patches/notes.patch"
+  git -C "$TEST_DIR/wt-feat" commit -qm "[MEMORY] worktree sidecar"
+
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -eq 0 ]
+}

@@ -800,3 +800,33 @@ SH
   [ "$status" -eq 0 ]
   [ "$output" = "$TEST_DIR/gone" ]
 }
+
+@test "worktree_remove names unlock for a locked stale registration" {
+  git worktree add -q "$TEST_DIR/wt-stale" "feat-x@local"
+  git worktree lock "$TEST_DIR/wt-stale"
+  rm -rf "$TEST_DIR/wt-stale"
+
+  run worktree_remove "$TEST_DIR/wt-stale"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unlock"* ]]
+  [[ "$output" == *"prune"* ]]
+}
+
+@test "worktree_remove names --force when git worktree remove refuses" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  echo dirty > "$TEST_DIR/wt1/dirty.txt"
+
+  run worktree_remove "$TEST_DIR/wt1"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--force"* ]]
+}
+
+@test "worktree_remove names submodule deinit for a submodule-held worktree" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  git -C "$TEST_DIR/wt1" -c protocol.file.allow=always submodule add -q "$TEST_DIR" sub
+
+  run worktree_remove "$TEST_DIR/wt1"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deinit"* ]]
+  [[ "$output" == *"--force"* ]]
+}

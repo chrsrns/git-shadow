@@ -758,3 +758,27 @@ STATE_EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"is tracked — re-commit"* ]]
 }
+
+@test "doctor names unlock for a locked stale worktree registration" {
+  git branch stale-branch@local
+  git worktree add -q "$TEST_DIR/wt-stale" "stale-branch@local"
+  git worktree lock "$TEST_DIR/wt-stale"
+  rm -rf "$TEST_DIR/wt-stale"
+
+  run git shadow doctor
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unlock"* ]]
+  [[ "$output" == *"wt-stale"* ]]
+}
+
+@test "doctor --fix reports a locked stale registration it could not prune" {
+  git branch stale-branch@local
+  git worktree add -q "$TEST_DIR/wt-stale" "stale-branch@local"
+  git worktree lock "$TEST_DIR/wt-stale"
+  rm -rf "$TEST_DIR/wt-stale"
+
+  run git shadow doctor --fix
+  [[ "$output" == *"unlock"* ]]
+  [[ "$output" == *"wt-stale"* ]]
+  git worktree list --porcelain | grep -q "wt-stale"
+}

@@ -256,17 +256,36 @@ worktree_remove() {
       git worktree prune
       if _worktree_registered_at "$abs"; then
         ui_error "Stale worktree registration for '$abs' could not be cleared."
-        ui_info  "Run 'git worktree prune' manually, then retry."
+        # prune skips locked registrations silently — name the real remedy.
+        if worktree_is_locked "$abs"; then
+          ui_info  "The registration is locked. Run 'git worktree unlock \"$abs\"', then 'git worktree prune', then retry."
+        else
+          ui_info  "Run 'git worktree prune' manually, then retry."
+        fi
         return 1
       fi
     fi
     return 0
   fi
+  local remove_err
+  remove_err="$(mktemp)" || return 1
+  local remove_ok=1
   if [[ "$force" == "--force" ]]; then
-    git worktree remove --force "$abs"
+    git worktree remove --force "$abs" 2>"$remove_err" || remove_ok=0
   else
-    git worktree remove "$abs"
+    git worktree remove "$abs" 2>"$remove_err" || remove_ok=0
   fi
+  if [[ "$remove_ok" -eq 0 ]]; then
+    cat "$remove_err" >&2
+    rm -f "$remove_err"
+    ui_error "'git worktree remove' refused '$abs'."
+    if [[ -n "$(git -C "$abs" submodule status 2>/dev/null)" ]]; then
+      ui_info "The worktree holds submodules. Run 'git -C \"$abs\" submodule deinit -f --all' first, then retry."
+    fi
+    ui_info "Or force removal with 'git worktree remove --force \"$abs\"'."
+    return 1
+  fi
+  rm -f "$remove_err"
 }
 
 # Print 'path<TAB>branch' for each registered worktree that is orphaned:

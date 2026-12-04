@@ -330,3 +330,37 @@ PY
   grep -q 'PUBLIC_BASE_BRANCH="develop"' .git-shadow.env
   [ "$(git branch --show-current)" = "develop@local" ]
 }
+
+@test "init preserves conflict markers on a patched path when the inner base sync pauses" {
+  # Build the base pair, then give file.txt a patch overlay plus a
+  # public-vs-local divergence on the same path so the inner base sync
+  # pauses with a 3-way conflict inside init's transaction.
+  git shadow init >/dev/null
+  git add AGENTS.local.md
+  GIT_SHADOW=1 git commit -qm "[MEMORY] agents"
+
+  echo "local" > file.txt
+  git add file.txt
+  git commit -qm "local change"
+
+  git checkout -q develop
+  echo "public" > file.txt
+  GIT_SHADOW=1 git add file.txt
+  GIT_SHADOW=1 git commit -qm "public change"
+  git checkout -q develop@local
+
+  echo "overlay line" >> file.txt
+  git shadow local add file.txt >/dev/null
+
+  run git shadow init
+  [ "$status" -ne 0 ]
+
+  # The paused sync's conflict state survives the transaction-exit reapply:
+  # unmerged index entries and markers must not be orphan-restored away.
+  [ -n "$(git ls-files -u -- file.txt)" ]
+  grep -q '<<<<<<<' file.txt
+
+  # The pause is recoverable through the normal sync path.
+  run git shadow base sync --abort
+  [ "$status" -eq 0 ]
+}

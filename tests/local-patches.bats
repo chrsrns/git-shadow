@@ -523,3 +523,26 @@ teardown() {
   [ -f .git-shadow/patches/a/two.txt.patch ]
   [ -d .git-shadow/patches/a ]
 }
+
+@test "local apply still orphan-restores a non-conflicted stale sidecar" {
+  git shadow feature start orphan-guard >/dev/null
+  printf 'a\nb\nc\n' > file.txt
+  git add file.txt
+  git commit -qm "feat: abc"
+
+  sed -i 's/^b$/local b/' file.txt
+  git shadow local add file.txt >/dev/null
+
+  # Public work edits the same line the overlay edited: no apply method can
+  # place the overlay, so the sidecar is an orphan — restored, kept, warned.
+  git checkout -q HEAD -- file.txt
+  sed -i 's/^b$/B/' file.txt
+  git add file.txt
+  GIT_SHADOW=1 git commit -qm "feat: uppercase b"
+
+  run git shadow local apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"cannot reapply patch for 'file.txt' (orphan)"* ]]
+  [ "$(cat file.txt)" = $'a\nB\nc' ]
+  [ -f .git-shadow/patches/file.txt.patch ]
+}

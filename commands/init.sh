@@ -130,4 +130,16 @@ patches_transaction _init_resolve_base
 
 "$TOOLKIT_ROOT/commands/agents/sync.sh"
 
+# The agents write happens after the sync transaction closed, so a stored
+# sidecar on AGENTS.local.md goes stale instead of being stripped and
+# reapplied. Re-record it only when the write actually made it stale —
+# unconditional re-recording would turn a clean re-run into a side effect.
+if [[ -f "$PATCHES_DIR/AGENTS.local.md.patch" ]]; then
+  _agents_status="$(git status --porcelain -- AGENTS.local.md | head -n1)"
+  _agents_class="$(patches_classify_path "${_agents_status:0:2}" AGENTS.local.md)"
+  if [[ "$_agents_class" == "patch-stale" ]]; then
+    "$TOOLKIT_ROOT/commands/local/add.sh" AGENTS.local.md
+  fi
+fi
+
 ui_ok "git-shadow initialized on '$LOCAL_BASE' (hooks installed, base synced, agents block up to date)."

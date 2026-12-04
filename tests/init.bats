@@ -364,3 +364,42 @@ PY
   run git shadow base sync --abort
   [ "$status" -eq 0 ]
 }
+
+@test "init refreshes a stale patch sidecar after the agents write" {
+  git shadow init >/dev/null
+
+  # Track the agents file, then give it a local patch overlay.
+  git add AGENTS.local.md
+  git commit -qm "track agents file"
+  echo "local note" >> AGENTS.local.md
+  git shadow local add AGENTS.local.md >/dev/null
+
+  # A template flip makes the next agents sync rewrite the managed block,
+  # which stales the stored sidecar.
+  git shadow config set AGENTS_TEMPLATE ultra --project-config >/dev/null
+
+  run git shadow init
+  [ "$status" -eq 0 ]
+
+  run git shadow local status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *" M AGENTS.local.md [patch]"* ]]
+  [[ "$output" != *"patch-stale"* ]]
+}
+
+@test "init leaves a fresh patch sidecar alone when the agents write is a no-op" {
+  git shadow init >/dev/null
+  git add AGENTS.local.md
+  git commit -qm "track agents file"
+  echo "local note" >> AGENTS.local.md
+  git shadow local add AGENTS.local.md >/dev/null
+  local before
+  before="$(git rev-parse HEAD:.git-shadow/patches/AGENTS.local.md.patch)"
+
+  run git shadow init
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse HEAD:.git-shadow/patches/AGENTS.local.md.patch)" = "$before" ]
+
+  run git shadow local status
+  [[ "$output" == *" M AGENTS.local.md [patch]"* ]]
+}

@@ -832,6 +832,15 @@ patches_reapply() {
       continue
     fi
 
+    # Never touch a path with unmerged index entries: an inner op paused
+    # inside this transaction (e.g. a base sync invoked as a subprocess, whose
+    # PATCHES_REAPPLY_PAUSE binding never reaches this process) can leave a
+    # 3-way conflict in flight, and any ladder run — worst case the orphan
+    # restore — would wipe its conflict markers.
+    if [[ -n "$(git -C "$root" ls-files -u -- "$relpath" 2>/dev/null)" ]]; then
+      continue
+    fi
+
     local applied=0
     local method=""
     local pause="${PATCHES_REAPPLY_PAUSE:-0}"

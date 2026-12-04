@@ -731,3 +731,102 @@ HOOK
   run git -C "$TEST_DIR" diff --cached --name-only
   [[ "$output" == *"file.txt"* ]]
 }
+
+@test "worktree_records returns 1 when git worktree list fails" {
+  mkdir -p fakebin
+  cat > fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x fakebin/git
+
+  run env PATH="$TEST_DIR/fakebin:$PATH" bash -c 'source "$1/lib/common.sh"; worktree_records' -- "$TOOLKIT_ROOT"
+  [ "$status" -eq 1 ]
+}
+
+@test "worktree_main_toplevel returns 1 when git worktree list fails" {
+  mkdir -p fakebin
+  cat > fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x fakebin/git
+
+  run env PATH="$TEST_DIR/fakebin:$PATH" bash -c 'source "$1/lib/common.sh"; worktree_main_toplevel' -- "$TOOLKIT_ROOT"
+  [ "$status" -eq 1 ]
+}
+
+@test "worktree_is_dirty reports dirty for a directory it cannot enter" {
+  mkdir -p "$TEST_DIR/noentry"
+  chmod 000 "$TEST_DIR/noentry"
+  run worktree_is_dirty "$TEST_DIR/noentry"
+  local st="$status"
+  chmod 755 "$TEST_DIR/noentry"
+  [ "$st" -eq 0 ]
+}
+
+@test "worktree_record_toplevel resolves a git-dir record to the checkout toplevel" {
+  # Under --separate-git-dir the main worktree's registry record is the
+  # common git dir; the oracle resolves it to the filesystem toplevel.
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  local rec
+  rec="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)"
+  [ "$rec" = "$TEST_DIR-gitdir" ]
+
+  run worktree_record_toplevel "$rec"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR" ]
+}
+
+@test "worktree_record_toplevel returns a plain worktree record unchanged" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  run worktree_record_toplevel "$TEST_DIR/wt1"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR/wt1" ]
+}
+
+@test "worktree_record_toplevel falls back to the record when unresolvable" {
+  run worktree_record_toplevel "$TEST_DIR/gone"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR/gone" ]
+}
+
+@test "worktree_remove names unlock for a locked stale registration" {
+  git worktree add -q "$TEST_DIR/wt-stale" "feat-x@local"
+  git worktree lock "$TEST_DIR/wt-stale"
+  rm -rf "$TEST_DIR/wt-stale"
+
+  run worktree_remove "$TEST_DIR/wt-stale"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unlock"* ]]
+  [[ "$output" == *"prune"* ]]
+}
+
+@test "worktree_remove names --force when git worktree remove refuses" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  echo dirty > "$TEST_DIR/wt1/dirty.txt"
+
+  run worktree_remove "$TEST_DIR/wt1"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--force"* ]]
+}
+
+@test "worktree_remove names submodule deinit for a submodule-held worktree" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  git -C "$TEST_DIR/wt1" -c protocol.file.allow=always submodule add -q "$TEST_DIR" sub
+
+  run worktree_remove "$TEST_DIR/wt1"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"deinit"* ]]
+  [[ "$output" == *"--force"* ]]
+}

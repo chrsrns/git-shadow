@@ -44,18 +44,24 @@ finish_check_base_exclusivity() {
   local public_base="$1" local_base="$2" feature_name="${3:-<name>}"
   local current_top
   current_top="$(abs_path_m "$(repo_root)")"
-  local path held rec_locked
+  local recs
+  if ! recs="$(worktree_records)"; then
+    ui_error "Unable to enumerate worktrees (git worktree list failed)."
+    return 1
+  fi
+  local path held rec_locked rec_top
   # shellcheck disable=SC2034  # third record field consumed by other readers; required so the branch field does not fold
   while IFS=$'\t' read -r path held rec_locked; do
     [[ -z "$path" ]] && continue
-    if [[ "$path" != "$current_top" \
+    rec_top="$(worktree_record_toplevel "$path")"
+    if [[ "$rec_top" != "$current_top" \
        && ( ( -n "$public_base" && "$held" == "$public_base" ) \
          || ( -n "$local_base" && "$held" == "$local_base" ) ) ]]; then
       ui_error "Base branch '$held' is checked out in another worktree: $path"
       ui_info  "Run 'git shadow feature finish $feature_name' from that checkout, or free the branch first."
       return 1
     fi
-  done < <(worktree_records)
+  done <<< "$recs"
   return 0
 }
 
@@ -65,11 +71,15 @@ finish_check_base_exclusivity() {
 # Reads the finish-context global FEATURE_LOCAL_BRANCH.
 finish_resolve_worktree() {
   FINISH_WORKTREE=""
-  local wt current_top
+  local wt current_top wt_top
   wt="$(worktree_find_for_branch "$FEATURE_LOCAL_BRANCH")" || return 0
   current_top="$(abs_path_m "$(repo_root)")"
-  if [[ "$wt" != "$current_top" ]]; then
-    FINISH_WORKTREE="$wt"
+  # Registry records are not filesystem paths under --separate-git-dir and
+  # submodule layouts: resolve before comparing against the invoking
+  # toplevel, and store the toplevel for the -d/dirty/removal probes below.
+  wt_top="$(worktree_record_toplevel "$wt")"
+  if [[ "$wt_top" != "$current_top" ]]; then
+    FINISH_WORKTREE="$wt_top"
   fi
 }
 
@@ -80,6 +90,16 @@ finish_resolve_worktree() {
 # LOCAL_BASE).
 finish_check_feature_worktree() {
   finish_resolve_worktree
+
+  # Fail closed on a broken registry: an empty resolve could mean "no
+  # feature worktree" or "worktree_find_for_branch never saw the failed
+  # enumeration", and every exclusion below is unprovable either way.
+  local main_top
+  if ! main_top="$(worktree_main_toplevel)"; then
+    ui_error "Unable to enumerate worktrees (git worktree list failed)."
+    return 1
+  fi
+
   [[ -z "$FINISH_WORKTREE" ]] && return 0
   [[ "$KEEP_WORKTREE" -eq 1 ]] && return 0
 
@@ -87,9 +107,10 @@ finish_check_feature_worktree() {
   # refuses it and the revert/env-deletion machinery must never touch the
   # user's primary checkout. FINISH_WORKTREE already excludes the invoking
   # toplevel, so equality here means a named finish from another checkout.
-  local main_top
-  main_top="$(worktree_main_toplevel)"
-  if [[ -n "$main_top" && "$FINISH_WORKTREE" == "$main_top" ]]; then
+  # Records are registry identities: compare resolved toplevels.
+  local main_rec_top
+  main_rec_top="$(worktree_record_toplevel "$main_top")"
+  if [[ -n "$main_rec_top" && "$FINISH_WORKTREE" == "$main_rec_top" ]]; then
     ui_error "Cannot remove worktree '$FINISH_WORKTREE': it is the main worktree ('$FEATURE_LOCAL_BRANCH' is checked out there)."
     ui_info  "Free '$FEATURE_LOCAL_BRANCH' in the main checkout (git checkout --detach), then re-run 'git shadow feature finish $FEATURE_PUBLIC_BRANCH'."
     return 1
@@ -143,6 +164,29 @@ finish_check_feature_worktree() {
     ui_info  "Commit, move, or delete them, then retry; or keep it with --keep-worktree."
     return 1
   fi
+
+  # A gitignored .git-shadow/ hides hand-created sidecars from both the
+  # classifier and the untracked enum, and 'git worktree remove' silently
+  # deletes ignored files. Refuse on anything under it absent from the
+  # worktree's index (V334).
+  if [[ -d "$FINISH_WORKTREE/.git-shadow" ]]; then
+    local -a shadow_paths=()
+    local spath
+    while IFS= read -r spath; do
+      [[ -n "$spath" ]] && shadow_paths+=("$spath")
+    done < <(
+      cd "$FINISH_WORKTREE" \
+        && comm -23 \
+          <(find .git-shadow -type f -print | LC_ALL=C sort) \
+          <(git ls-files -- .git-shadow | LC_ALL=C sort)
+    )
+    if [[ ${#shadow_paths[@]} -gt 0 ]]; then
+      ui_error "Feature worktree '$FINISH_WORKTREE' contains uncommitted files under '.git-shadow/' that removal would silently delete:"
+      printf '  %s\n' "${shadow_paths[@]}" >&2
+      ui_info  "Commit them ('git add -f' + a '[MEMORY]' commit), or remove them, then retry; or keep it with --keep-worktree."
+      return 1
+    fi
+  fi
   return 0
 }
 
@@ -184,8 +228,13 @@ finish_cleanup_feature() {
     # bypasses finish_check_feature_worktree, must not run the revert,
     # env deletion, or removal against the user's primary checkout.
     local main_top
-    main_top="$(worktree_main_toplevel)"
-    if [[ -n "$main_top" && "$worktree" == "$main_top" ]]; then
+    if ! main_top="$(worktree_main_toplevel)"; then
+      ui_error "Unable to enumerate worktrees (git worktree list failed)."
+      return 1
+    fi
+    local main_rec_top
+    main_rec_top="$(worktree_record_toplevel "$main_top")"
+    if [[ -n "$main_rec_top" && "$worktree" == "$main_rec_top" ]]; then
       ui_error "Cannot remove worktree '$worktree': it is the main worktree ('$FEATURE_LOCAL_BRANCH' is checked out there)."
       ui_info  "Free '$FEATURE_LOCAL_BRANCH' in the main checkout (git checkout --detach), then re-run 'git shadow feature finish $FEATURE_PUBLIC_BRANCH'."
       return 1
@@ -1022,6 +1071,34 @@ _finish_normal_body() {
     fi
     finish_merge_recovery_hint || ui_error "Merge it first."
     return 1
+  fi
+
+  # A merged-check pass does not prove the local feature work shipped:
+  # never-published commits on <name>@local are in neither the base net
+  # diff nor the [MEMORY] replay, and the branch delete below would
+  # discard them silently. Refuse while the publishable backlog is
+  # nonzero — and fail closed when it cannot be computed — unless a keep
+  # flag spares the branch (V335). --continue/--mark-applied exit before
+  # this function and are unguarded.
+  if [[ "$KEEP_BRANCHES" -eq 0 && "$KEEP_WORKTREE" -eq 0 ]]; then
+    local feature_cp
+    feature_cp="$(checkpoint_latest "$FEATURE_LOCAL_BRANCH")"
+    if [[ -z "$feature_cp" ]]; then
+      ui_error "Cannot verify the publishable backlog on '$FEATURE_LOCAL_BRANCH': no [CHECKPOINT] commit found."
+      ui_info  "Run 'git shadow feature sync' first, then retry; or keep the branch with --keep-branches."
+      return 1
+    fi
+    local backlog
+    if ! backlog="$(check_publishable_count "$FEATURE_LOCAL_BRANCH" "$feature_cp")"; then
+      ui_error "Cannot compute the publishable backlog on '$FEATURE_LOCAL_BRANCH'."
+      ui_info  "Resolve the failure above, then retry; or keep the branch with --keep-branches."
+      return 1
+    fi
+    if [[ "$backlog" -gt 0 ]]; then
+      ui_error "Refusing to finish '$FEATURE_PUBLIC_BRANCH': '$FEATURE_LOCAL_BRANCH' has $backlog publishable commit(s) that were never published — deleting the branch would discard them."
+      ui_info  "Run 'git shadow feature publish', merge the result into '$PUBLIC_BASE', then re-run finish; or keep the branch with --keep-branches."
+      return 1
+    fi
   fi
 
   # ---------------------------------------------------------------------------

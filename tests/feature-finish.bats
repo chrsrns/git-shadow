@@ -157,6 +157,12 @@ EOF
   git add feature.txt
   git shadow commit -q -m "feature note"
 
+  # Publish and merge the feature-side public commit — finish refuses to
+  # delete a branch that still carries unpublished public work.
+  git shadow feature publish
+  git checkout -q main && git merge -q --no-edit test-feature
+  git checkout -q "test-feature@local"
+
   # Finish the feature: sidecars should merge by hunk key.
   run git shadow feature finish --no-pull
   [ "$status" -eq 0 ]
@@ -219,6 +225,16 @@ line2
 EOF
   git add feature.txt
   git shadow commit -q -m "feature note"
+
+  git shadow feature publish
+  # The base moved inside the same hunk, so the merge conflicts; ancestry
+  # is all the merged-check needs, so keep the base side.
+  git checkout -q main && ( git merge -q --no-edit test-feature || {
+    git checkout --ours feature.txt
+    git add feature.txt
+    GIT_SHADOW=1 git commit -qm "merge test-feature"
+  } )
+  git checkout -q "test-feature@local"
 
   # Finish the feature: base sync applies the public change and merges sidecars.
   run git shadow feature finish --no-pull
@@ -618,6 +634,14 @@ line2
 EOF
   git add feature.txt
   git commit -q -m "local: prep"
+
+  git shadow feature publish
+  git checkout -q main && ( git merge -q --no-edit test-feature || {
+    git checkout --ours feature.txt
+    git add feature.txt
+    GIT_SHADOW=1 git commit -qm "merge test-feature"
+  } )
+  git checkout -q "test-feature@local"
 
   mkdir -p .git-shadow/annotations
   cat > feature.txt <<-'EOF'
@@ -1180,4 +1204,188 @@ _ff_cleanup_origin() {
   [ "$status" -eq 0 ]
   git log --format='%s' -3 "main@local" | grep -q '^\[CHECKPOINT\]'
   [ "$(cat file.txt)" = "local base change" ]
+}
+
+@test "feature finish aborts when worktree enumeration fails" {
+  # The stub lives under .git/ so it stays invisible to the worktree scan.
+  mkdir -p .git/fakebin
+  cat > .git/fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x .git/fakebin/git
+
+  # Invoke the leaf directly: `git` rewrites PATH for external subcommands,
+  # so the stub is only reachable bypassing the `git shadow` dispatcher.
+  run env PATH="$TEST_DIR/.git/fakebin:$PATH" "$TOOLKIT_ROOT/commands/feature/finish.sh" --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unable to enumerate worktrees"* ]]
+}
+
+@test "feature finish resolves the feature worktree under --separate-git-dir" {
+  # Re-init in place under --separate-git-dir: the main worktree's registry
+  # record is the common git dir, not the checkout root.
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  git shadow feature start test-feature
+  echo "sgd feature code" > sgd-feature.txt
+  git add sgd-feature.txt
+  git commit -qm "feat: sgd feature code"
+  git shadow feature publish
+  git checkout -q main
+  git merge -q --no-edit test-feature
+  git checkout -q "test-feature@local"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+}
+
+@test "named feature finish from a --separate-git-dir main checkout passes base exclusivity" {
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  git shadow feature start test-feature
+  echo "sgd feature code" > sgd-feature.txt
+  git add sgd-feature.txt
+  git commit -qm "feat: sgd feature code"
+  git shadow feature publish
+  git checkout -q main
+  git merge -q --no-edit test-feature
+
+  # The invoking checkout holds the local base; the registry record for it
+  # is the git dir, which must not read as "another worktree" holding it.
+  git checkout -q "main@local"
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -eq 0 ]
+}
+
+@test "feature finish refuses on uncommitted files under worktree .git-shadow/" {
+  # Ignore .git-shadow/ the way the toolkit repo's own .gitignore does —
+  # ignored files are invisible to the dirt classifier and the untracked
+  # enum, and 'git worktree remove' silently deletes them.
+  echo ".git-shadow/" >> .git/info/exclude
+  git checkout -q "main@local"
+  git worktree add -q "$TEST_DIR/wt-feat" "test-feature@local"
+  mkdir -p "$TEST_DIR/wt-feat/.git-shadow/patches"
+  echo "hand-made" > "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch"
+
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".git-shadow/"* ]]
+  [ -f "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch" ]
+}
+
+@test "feature finish ignores index-committed files under worktree .git-shadow/" {
+  echo ".git-shadow/" >> .git/info/exclude
+  git checkout -q "main@local"
+  git worktree add -q "$TEST_DIR/wt-feat" "test-feature@local"
+  mkdir -p "$TEST_DIR/wt-feat/.git-shadow/patches"
+  echo "kept" > "$TEST_DIR/wt-feat/.git-shadow/patches/notes.patch"
+  git -C "$TEST_DIR/wt-feat" add -f ".git-shadow/patches/notes.patch"
+  git -C "$TEST_DIR/wt-feat" commit -qm "[MEMORY] worktree sidecar"
+
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -eq 0 ]
+}
+
+@test "feature finish refuses a never-published feature with a publishable backlog" {
+  # feature-2's public branch never moves past its start head, so the
+  # merged-check ancestry probe passes trivially while @local-only work
+  # would be silently discarded by the branch delete.
+  git checkout -q "main@local"
+  git shadow feature start feature-2
+  echo wip > wip.txt && git add wip.txt && git commit -qm "feat: wip"
+
+  git checkout -q "main@local"
+  run git shadow feature finish feature-2 --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"publishable"* ]]
+  [[ "$output" == *"feature publish"* ]]
+  git rev-parse --verify "feature-2@local" >/dev/null
+}
+
+@test "feature finish refuses leftover publishable commits after a merge" {
+  git checkout -q "main@local"
+  git shadow feature start feature-2
+  echo wip > wip.txt && git add wip.txt && git commit -qm "feat: wip"
+  git shadow feature publish
+  git checkout -q main && git merge -q --no-edit feature-2
+  git checkout -q "feature-2@local"
+  echo more > more.txt && git add more.txt && git commit -qm "feat: more"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"publishable"* ]]
+  git rev-parse --verify "feature-2@local" >/dev/null
+}
+
+@test "feature finish --keep-branches bypasses the publishable-backlog guard" {
+  git checkout -q "main@local"
+  git shadow feature start feature-2
+  echo wip > wip.txt && git add wip.txt && git commit -qm "feat: wip"
+
+  git checkout -q "main@local"
+  run git shadow feature finish feature-2 --no-pull --keep-branches
+  [ "$status" -eq 0 ]
+  git rev-parse --verify "feature-2@local" >/dev/null
+}
+
+@test "feature finish --keep-worktree bypasses the publishable-backlog guard" {
+  git checkout -q "main@local"
+  git shadow feature start feature-2
+  echo wip > wip.txt && git add wip.txt && git commit -qm "feat: wip"
+
+  git checkout -q "main@local"
+  run git shadow feature finish feature-2 --no-pull --keep-worktree
+  [ "$status" -eq 0 ]
+  git rev-parse --verify "feature-2@local" >/dev/null
+}
+
+@test "feature finish refuses when the local feature branch has no checkpoint" {
+  # A hand-made pair whose @local predates any [CHECKPOINT]: the backlog
+  # is uncomputable, so finish must refuse rather than assume zero.
+  local first
+  first="$(git rev-list --max-parents=0 main)"
+  git branch feature-3 main
+  git branch "feature-3@local" "$first"
+
+  git checkout -q "main@local"
+  run git shadow feature finish feature-3 --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"checkpoint"* || "$output" == *"CHECKPOINT"* ]]
+  git rev-parse --verify "feature-3@local" >/dev/null
+}
+
+@test "feature finish refuses when the publishable backlog is uncomputable" {
+  git checkout -q "main@local"
+  git shadow feature start feature-2
+  echo wip > wip.txt && git add wip.txt && git commit -qm "feat: wip"
+
+  # Fail the ranged rev-list so check_publishable_count returns non-zero;
+  # the leaf is invoked directly because git rewrites PATH around the
+  # dispatcher.
+  mkdir -p .git/fakebin
+  cat > .git/fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+for a in "\$@"; do case "\$a" in *..*) exit 1;; esac; done
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x .git/fakebin/git
+
+  run env PATH="$TEST_DIR/.git/fakebin:$PATH" "$TOOLKIT_ROOT/commands/feature/finish.sh" --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"backlog"* || "$output" == *"publishable"* ]]
+  git rev-parse --verify "feature-2@local" >/dev/null
 }

@@ -11,6 +11,11 @@
 # record, else `-`. Every registry consumer builds on these records so the
 # porcelain format is known in exactly one place (V168).
 worktree_records() {
+  # Capture before parsing so a failed `git worktree list` propagates
+  # instead of reading as an empty registry (fail-closed for consumers
+  # that treat "no records" as "no exclusions").
+  local wt_list
+  wt_list="$(git worktree list --porcelain)" || return 1
   local path="" branch="" locked="-" line
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
@@ -26,16 +31,19 @@ worktree_records() {
         path=""; branch=""; locked="-"
         ;;
     esac
-  done < <(git worktree list --porcelain; printf '\n')
+  done < <(printf '%s\n\n' "$wt_list")
 }
 
 # Return 0 when the worktree registered at <path> is locked.
 worktree_is_locked() {
   local target
   target="$(abs_path_m "$1")" || return 1
-  local rec_path rec_branch rec_locked
+  local rec_path rec_branch rec_locked rec_top
+  # shellcheck disable=SC2034  # branch field consumed for record alignment; locked needs the third field
   while IFS=$'\t' read -r rec_path rec_branch rec_locked; do
-    [[ "$rec_path" == "$target" && "$rec_locked" == "1" ]] && return 0
+    [[ -z "$rec_path" ]] && continue
+    rec_top="$(worktree_record_toplevel "$rec_path")"
+    [[ "$rec_top" == "$target" && "$rec_locked" == "1" ]] && return 0
   done < <(worktree_records)
   return 1
 }
@@ -45,12 +53,27 @@ worktree_paths() {
   worktree_records | cut -f1
 }
 
+# Resolve a `worktree_records` path field to the filesystem toplevel it
+# represents. Under --separate-git-dir and submodule layouts a record can
+# be the common git dir rather than the checkout root, so any comparison
+# of a record against a caller-known filesystem path must go through this
+# oracle — never raw records. Falls back to the raw record when the
+# rev-parse probe fails (stale registration, missing dir), which keeps
+# the identity stable for prune-oriented bookkeeping.
+worktree_record_toplevel() {
+  local rec="$1"
+  GIT_DIR="$rec" git rev-parse --show-toplevel 2>/dev/null \
+    || printf '%s\n' "$rec"
+}
+
 # Print the main worktree's `worktree_records` first-record path — its
 # registry identity (under submodule and --separate-git-dir layouts the
 # first record is the common git dir, not the checkout root). Use only for
 # record-vs-record comparison, never as a filesystem toplevel.
 worktree_main_toplevel() {
-  worktree_paths | head -1
+  local recs
+  recs="$(worktree_records)" || return 1
+  printf '%s\n' "$recs" | cut -f1 | head -1
 }
 
 # Print the worktree dir name for a branch: every '/' replaced by '-'.
@@ -95,10 +118,11 @@ worktree_validate_path() {
   local abs
   abs="$(abs_path_m "$path")"
 
-  local wt
+  local wt wt_top
   while IFS= read -r wt; do
     [[ -z "$wt" ]] && continue
-    if [[ "$wt" == "$abs" ]]; then
+    wt_top="$(worktree_record_toplevel "$wt")"
+    if [[ "$wt_top" == "$abs" ]]; then
       ui_error "Path is already registered as a worktree: $abs"
       return 1
     fi
@@ -134,11 +158,13 @@ worktree_add() {
 
   # The new worktree may sit inside any existing worktree's toplevel;
   # hide it from the innermost containing worktree via shared info/exclude.
-  local container="" wt
+  local container="" wt wt_top
   while IFS= read -r wt; do
-    [[ -z "$wt" || "$wt" == "$abs" ]] && continue
-    if [[ "$abs" == "$wt/"* && ${#wt} -gt ${#container} ]]; then
-      container="$wt"
+    [[ -z "$wt" ]] && continue
+    wt_top="$(worktree_record_toplevel "$wt")"
+    [[ -z "$wt_top" || "$wt_top" == "$abs" ]] && continue
+    if [[ "$abs" == "$wt_top/"* && ${#wt_top} -gt ${#container} ]]; then
+      container="$wt_top"
     fi
   done < <(worktree_paths)
 
@@ -164,7 +190,7 @@ worktree_add() {
     # The record is a registry identity — under --separate-git-dir and
     # submodule layouts it is the common git dir, not the checkout root.
     local main_top
-    main_top="$(GIT_DIR="$main_wt" git rev-parse --show-toplevel 2>/dev/null || printf '%s' "$main_wt")"
+    main_top="$(worktree_record_toplevel "$main_wt")"
     [[ -f "$main_top/.git-shadow.env" ]] && env_src="$main_top"
   fi
   if [[ -n "$env_src" && ! -e "$abs/.git-shadow.env" ]]; then
@@ -174,14 +200,29 @@ worktree_add() {
 
 # Return 0 when the worktree at <path> has uncommitted or untracked files.
 # A worktree with only applied local patch overlays is treated as clean.
+# A directory that cannot be entered reports dirty (fail closed): "cannot
+# inspect" must never read as "clean" on a path that gates removal.
 worktree_is_dirty() {
   (
-    cd "$1" || return 1
+    cd "$1" || return 0
     if ! patches_overlay_clean; then
       return 0
     fi
     return 1
   )
+}
+
+# Return 0 when <abs> is the filesystem toplevel of a registered worktree.
+# Records are resolved through worktree_record_toplevel so a git-dir
+# record under --separate-git-dir still matches its checkout root.
+_worktree_registered_at() {
+  local abs="$1" rec rec_top
+  while IFS= read -r rec; do
+    [[ -z "$rec" ]] && continue
+    rec_top="$(worktree_record_toplevel "$rec")"
+    [[ "$rec_top" == "$abs" ]] && return 0
+  done < <(worktree_paths)
+  return 1
 }
 
 # Print the registered worktree path for <local_branch>, or return 1.
@@ -211,31 +252,51 @@ worktree_remove() {
   abs="$(abs_path_m "$path")"
 
   if [[ ! -d "$abs" ]]; then
-    if worktree_paths | grep -qxF "$abs"; then
+    if _worktree_registered_at "$abs"; then
       git worktree prune
-      if worktree_paths | grep -qxF "$abs"; then
+      if _worktree_registered_at "$abs"; then
         ui_error "Stale worktree registration for '$abs' could not be cleared."
-        ui_info  "Run 'git worktree prune' manually, then retry."
+        # prune skips locked registrations silently — name the real remedy.
+        if worktree_is_locked "$abs"; then
+          ui_info  "The registration is locked. Run 'git worktree unlock \"$abs\"', then 'git worktree prune', then retry."
+        else
+          ui_info  "Run 'git worktree prune' manually, then retry."
+        fi
         return 1
       fi
     fi
     return 0
   fi
+  local remove_err
+  remove_err="$(mktemp)" || return 1
+  local remove_ok=1
   if [[ "$force" == "--force" ]]; then
-    git worktree remove --force "$abs"
+    git worktree remove --force "$abs" 2>"$remove_err" || remove_ok=0
   else
-    git worktree remove "$abs"
+    git worktree remove "$abs" 2>"$remove_err" || remove_ok=0
   fi
+  if [[ "$remove_ok" -eq 0 ]]; then
+    cat "$remove_err" >&2
+    rm -f "$remove_err"
+    ui_error "'git worktree remove' refused '$abs'."
+    if [[ -n "$(git -C "$abs" submodule status 2>/dev/null)" ]]; then
+      ui_info "The worktree holds submodules. Run 'git -C \"$abs\" submodule deinit -f --all' first, then retry."
+    fi
+    ui_info "Or force removal with 'git worktree remove --force \"$abs\"'."
+    return 1
+  fi
+  rm -f "$remove_err"
 }
 
 # Print 'path<TAB>branch' for each registered worktree that is orphaned:
 # its directory is missing, or its @local branch no longer exists.
 # Read-only; used by `git shadow doctor`.
 worktree_orphans() {
-  local path branch rec_locked
+  local path branch rec_locked rec_top
   while IFS=$'\t' read -r path branch rec_locked; do
     [[ -z "$path" ]] && continue
-    if [[ ! -d "$path" ]]; then
+    rec_top="$(worktree_record_toplevel "$path")"
+    if [[ ! -d "$rec_top" ]]; then
       printf '%s\t%s\n' "$path" "$branch"
       continue
     fi

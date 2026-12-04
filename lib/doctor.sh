@@ -467,7 +467,11 @@ doctor_worktree_check() {
     while IFS=$'\t' read -r wt_path wt_branch; do
       [[ -z "$wt_path" ]] && continue
       if [[ ! -d "$wt_path" ]]; then
-        ui_warn "worktree: stale registration '$wt_path' (branch '$wt_branch') — run 'git worktree prune'"
+        if worktree_is_locked "$wt_path"; then
+          ui_warn "worktree: stale registration '$wt_path' (branch '$wt_branch') is locked — run 'git worktree unlock \"$wt_path\"', then 'git worktree prune'"
+        else
+          ui_warn "worktree: stale registration '$wt_path' (branch '$wt_branch') — run 'git worktree prune'"
+        fi
       else
         ui_warn "worktree: '$wt_path' holds missing branch '$wt_branch' (orphaned)"
       fi
@@ -631,8 +635,22 @@ doctor_fix() {
   stale="$(_doctor_stale_worktrees)"
   if [[ -n "$stale" ]]; then
     if git worktree prune --expire now; then
+      # Report per entry: prune skips locked registrations silently, so a
+      # surviving entry is a repair failure, not a success.
+      local remaining_paths
+      remaining_paths="$(_doctor_stale_worktrees | cut -f1)"
       while IFS=$'\t' read -r path branch; do
-        [[ -n "$path" ]] && ui_ok "fix: pruned stale worktree registration '$path' (branch '$branch')"
+        [[ -z "$path" ]] && continue
+        if printf '%s\n' "$remaining_paths" | grep -qxF "$path"; then
+          worktree_repair_failed=$((worktree_repair_failed + 1))
+          if worktree_is_locked "$path"; then
+            ui_warn "fix: stale registration '$path' is locked — run 'git worktree unlock \"$path\"', then 'git worktree prune'"
+          else
+            ui_warn "fix: stale registration '$path' still present after 'git worktree prune'"
+          fi
+        else
+          ui_ok "fix: pruned stale worktree registration '$path' (branch '$branch')"
+        fi
       done <<< "$stale"
     else
       ui_warn "fix: 'git worktree prune' failed"

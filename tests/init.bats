@@ -330,3 +330,76 @@ PY
   grep -q 'PUBLIC_BASE_BRANCH="develop"' .git-shadow.env
   [ "$(git branch --show-current)" = "develop@local" ]
 }
+
+@test "init preserves conflict markers on a patched path when the inner base sync pauses" {
+  # Build the base pair, then give file.txt a patch overlay plus a
+  # public-vs-local divergence on the same path so the inner base sync
+  # pauses with a 3-way conflict inside init's transaction.
+  git shadow init >/dev/null
+  git add AGENTS.local.md
+  GIT_SHADOW=1 git commit -qm "[MEMORY] agents"
+
+  echo "local" > file.txt
+  git add file.txt
+  git commit -qm "local change"
+
+  git checkout -q develop
+  echo "public" > file.txt
+  GIT_SHADOW=1 git add file.txt
+  GIT_SHADOW=1 git commit -qm "public change"
+  git checkout -q develop@local
+
+  echo "overlay line" >> file.txt
+  git shadow local add file.txt >/dev/null
+
+  run git shadow init
+  [ "$status" -ne 0 ]
+
+  # The paused sync's conflict state survives the transaction-exit reapply:
+  # unmerged index entries and markers must not be orphan-restored away.
+  [ -n "$(git ls-files -u -- file.txt)" ]
+  grep -q '<<<<<<<' file.txt
+
+  # The pause is recoverable through the normal sync path.
+  run git shadow base sync --abort
+  [ "$status" -eq 0 ]
+}
+
+@test "init refreshes a stale patch sidecar after the agents write" {
+  git shadow init >/dev/null
+
+  # Track the agents file, then give it a local patch overlay.
+  git add AGENTS.local.md
+  git commit -qm "track agents file"
+  echo "local note" >> AGENTS.local.md
+  git shadow local add AGENTS.local.md >/dev/null
+
+  # A template flip makes the next agents sync rewrite the managed block,
+  # which stales the stored sidecar.
+  git shadow config set AGENTS_TEMPLATE ultra --project-config >/dev/null
+
+  run git shadow init
+  [ "$status" -eq 0 ]
+
+  run git shadow local status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *" M AGENTS.local.md [patch]"* ]]
+  [[ "$output" != *"patch-stale"* ]]
+}
+
+@test "init leaves a fresh patch sidecar alone when the agents write is a no-op" {
+  git shadow init >/dev/null
+  git add AGENTS.local.md
+  git commit -qm "track agents file"
+  echo "local note" >> AGENTS.local.md
+  git shadow local add AGENTS.local.md >/dev/null
+  local before
+  before="$(git rev-parse HEAD:.git-shadow/patches/AGENTS.local.md.patch)"
+
+  run git shadow init
+  [ "$status" -eq 0 ]
+  [ "$(git rev-parse HEAD:.git-shadow/patches/AGENTS.local.md.patch)" = "$before" ]
+
+  run git shadow local status
+  [[ "$output" == *" M AGENTS.local.md [patch]"* ]]
+}

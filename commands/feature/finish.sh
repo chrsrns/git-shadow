@@ -1073,6 +1073,34 @@ _finish_normal_body() {
     return 1
   fi
 
+  # A merged-check pass does not prove the local feature work shipped:
+  # never-published commits on <name>@local are in neither the base net
+  # diff nor the [MEMORY] replay, and the branch delete below would
+  # discard them silently. Refuse while the publishable backlog is
+  # nonzero — and fail closed when it cannot be computed — unless a keep
+  # flag spares the branch (V335). --continue/--mark-applied exit before
+  # this function and are unguarded.
+  if [[ "$KEEP_BRANCHES" -eq 0 && "$KEEP_WORKTREE" -eq 0 ]]; then
+    local feature_cp
+    feature_cp="$(checkpoint_latest "$FEATURE_LOCAL_BRANCH")"
+    if [[ -z "$feature_cp" ]]; then
+      ui_error "Cannot verify the publishable backlog on '$FEATURE_LOCAL_BRANCH': no [CHECKPOINT] commit found."
+      ui_info  "Run 'git shadow feature sync' first, then retry; or keep the branch with --keep-branches."
+      return 1
+    fi
+    local backlog
+    if ! backlog="$(check_publishable_count "$FEATURE_LOCAL_BRANCH" "$feature_cp")"; then
+      ui_error "Cannot compute the publishable backlog on '$FEATURE_LOCAL_BRANCH'."
+      ui_info  "Resolve the failure above, then retry; or keep the branch with --keep-branches."
+      return 1
+    fi
+    if [[ "$backlog" -gt 0 ]]; then
+      ui_error "Refusing to finish '$FEATURE_PUBLIC_BRANCH': '$FEATURE_LOCAL_BRANCH' has $backlog publishable commit(s) that were never published — deleting the branch would discard them."
+      ui_info  "Run 'git shadow feature publish', merge the result into '$PUBLIC_BASE', then re-run finish; or keep the branch with --keep-branches."
+      return 1
+    fi
+  fi
+
   # ---------------------------------------------------------------------------
   # Compute the feature [MEMORY] list before the base diff.
   # ---------------------------------------------------------------------------

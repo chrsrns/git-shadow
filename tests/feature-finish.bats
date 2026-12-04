@@ -1181,3 +1181,21 @@ _ff_cleanup_origin() {
   git log --format='%s' -3 "main@local" | grep -q '^\[CHECKPOINT\]'
   [ "$(cat file.txt)" = "local base change" ]
 }
+
+@test "feature finish aborts when worktree enumeration fails" {
+  # The stub lives under .git/ so it stays invisible to the worktree scan.
+  mkdir -p .git/fakebin
+  cat > .git/fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x .git/fakebin/git
+
+  # Invoke the leaf directly: `git` rewrites PATH for external subcommands,
+  # so the stub is only reachable bypassing the `git shadow` dispatcher.
+  run env PATH="$TEST_DIR/.git/fakebin:$PATH" "$TOOLKIT_ROOT/commands/feature/finish.sh" --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Unable to enumerate worktrees"* ]]
+}

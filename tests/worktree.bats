@@ -731,3 +731,40 @@ HOOK
   run git -C "$TEST_DIR" diff --cached --name-only
   [[ "$output" == *"file.txt"* ]]
 }
+
+@test "worktree_records returns 1 when git worktree list fails" {
+  mkdir -p fakebin
+  cat > fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x fakebin/git
+
+  run env PATH="$TEST_DIR/fakebin:$PATH" bash -c 'source "$1/lib/common.sh"; worktree_records' -- "$TOOLKIT_ROOT"
+  [ "$status" -eq 1 ]
+}
+
+@test "worktree_main_toplevel returns 1 when git worktree list fails" {
+  mkdir -p fakebin
+  cat > fakebin/git <<SH
+#!/bin/sh
+while [ "\$1" = "-C" ]; do shift 2; done
+if [ "\$1" = "worktree" ] && [ "\$2" = "list" ]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x fakebin/git
+
+  run env PATH="$TEST_DIR/fakebin:$PATH" bash -c 'source "$1/lib/common.sh"; worktree_main_toplevel' -- "$TOOLKIT_ROOT"
+  [ "$status" -eq 1 ]
+}
+
+@test "worktree_is_dirty reports dirty for a directory it cannot enter" {
+  mkdir -p "$TEST_DIR/noentry"
+  chmod 000 "$TEST_DIR/noentry"
+  run worktree_is_dirty "$TEST_DIR/noentry"
+  local st="$status"
+  chmod 755 "$TEST_DIR/noentry"
+  [ "$st" -eq 0 ]
+}

@@ -11,6 +11,11 @@
 # record, else `-`. Every registry consumer builds on these records so the
 # porcelain format is known in exactly one place (V168).
 worktree_records() {
+  # Capture before parsing so a failed `git worktree list` propagates
+  # instead of reading as an empty registry (fail-closed for consumers
+  # that treat "no records" as "no exclusions").
+  local wt_list
+  wt_list="$(git worktree list --porcelain)" || return 1
   local path="" branch="" locked="-" line
   while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
@@ -26,7 +31,7 @@ worktree_records() {
         path=""; branch=""; locked="-"
         ;;
     esac
-  done < <(git worktree list --porcelain; printf '\n')
+  done < <(printf '%s\n\n' "$wt_list")
 }
 
 # Return 0 when the worktree registered at <path> is locked.
@@ -50,7 +55,9 @@ worktree_paths() {
 # first record is the common git dir, not the checkout root). Use only for
 # record-vs-record comparison, never as a filesystem toplevel.
 worktree_main_toplevel() {
-  worktree_paths | head -1
+  local recs
+  recs="$(worktree_records)" || return 1
+  printf '%s\n' "$recs" | cut -f1 | head -1
 }
 
 # Print the worktree dir name for a branch: every '/' replaced by '-'.
@@ -174,9 +181,11 @@ worktree_add() {
 
 # Return 0 when the worktree at <path> has uncommitted or untracked files.
 # A worktree with only applied local patch overlays is treated as clean.
+# A directory that cannot be entered reports dirty (fail closed): "cannot
+# inspect" must never read as "clean" on a path that gates removal.
 worktree_is_dirty() {
   (
-    cd "$1" || return 1
+    cd "$1" || return 0
     if ! patches_overlay_clean; then
       return 0
     fi

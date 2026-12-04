@@ -44,6 +44,11 @@ finish_check_base_exclusivity() {
   local public_base="$1" local_base="$2" feature_name="${3:-<name>}"
   local current_top
   current_top="$(abs_path_m "$(repo_root)")"
+  local recs
+  if ! recs="$(worktree_records)"; then
+    ui_error "Unable to enumerate worktrees (git worktree list failed)."
+    return 1
+  fi
   local path held rec_locked
   # shellcheck disable=SC2034  # third record field consumed by other readers; required so the branch field does not fold
   while IFS=$'\t' read -r path held rec_locked; do
@@ -55,7 +60,7 @@ finish_check_base_exclusivity() {
       ui_info  "Run 'git shadow feature finish $feature_name' from that checkout, or free the branch first."
       return 1
     fi
-  done < <(worktree_records)
+  done <<< "$recs"
   return 0
 }
 
@@ -80,6 +85,16 @@ finish_resolve_worktree() {
 # LOCAL_BASE).
 finish_check_feature_worktree() {
   finish_resolve_worktree
+
+  # Fail closed on a broken registry: an empty resolve could mean "no
+  # feature worktree" or "worktree_find_for_branch never saw the failed
+  # enumeration", and every exclusion below is unprovable either way.
+  local main_top
+  if ! main_top="$(worktree_main_toplevel)"; then
+    ui_error "Unable to enumerate worktrees (git worktree list failed)."
+    return 1
+  fi
+
   [[ -z "$FINISH_WORKTREE" ]] && return 0
   [[ "$KEEP_WORKTREE" -eq 1 ]] && return 0
 
@@ -87,8 +102,6 @@ finish_check_feature_worktree() {
   # refuses it and the revert/env-deletion machinery must never touch the
   # user's primary checkout. FINISH_WORKTREE already excludes the invoking
   # toplevel, so equality here means a named finish from another checkout.
-  local main_top
-  main_top="$(worktree_main_toplevel)"
   if [[ -n "$main_top" && "$FINISH_WORKTREE" == "$main_top" ]]; then
     ui_error "Cannot remove worktree '$FINISH_WORKTREE': it is the main worktree ('$FEATURE_LOCAL_BRANCH' is checked out there)."
     ui_info  "Free '$FEATURE_LOCAL_BRANCH' in the main checkout (git checkout --detach), then re-run 'git shadow feature finish $FEATURE_PUBLIC_BRANCH'."
@@ -184,7 +197,10 @@ finish_cleanup_feature() {
     # bypasses finish_check_feature_worktree, must not run the revert,
     # env deletion, or removal against the user's primary checkout.
     local main_top
-    main_top="$(worktree_main_toplevel)"
+    if ! main_top="$(worktree_main_toplevel)"; then
+      ui_error "Unable to enumerate worktrees (git worktree list failed)."
+      return 1
+    fi
     if [[ -n "$main_top" && "$worktree" == "$main_top" ]]; then
       ui_error "Cannot remove worktree '$worktree': it is the main worktree ('$FEATURE_LOCAL_BRANCH' is checked out there)."
       ui_info  "Free '$FEATURE_LOCAL_BRANCH' in the main checkout (git checkout --detach), then re-run 'git shadow feature finish $FEATURE_PUBLIC_BRANCH'."

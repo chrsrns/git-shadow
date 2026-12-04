@@ -1199,3 +1199,49 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"Unable to enumerate worktrees"* ]]
 }
+
+@test "feature finish resolves the feature worktree under --separate-git-dir" {
+  # Re-init in place under --separate-git-dir: the main worktree's registry
+  # record is the common git dir, not the checkout root.
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  git shadow feature start test-feature
+  echo "sgd feature code" > sgd-feature.txt
+  git add sgd-feature.txt
+  git commit -qm "feat: sgd feature code"
+  git shadow feature publish
+  git checkout -q main
+  git merge -q --no-edit test-feature
+  git checkout -q "test-feature@local"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+}
+
+@test "named feature finish from a --separate-git-dir main checkout passes base exclusivity" {
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  git shadow feature start test-feature
+  echo "sgd feature code" > sgd-feature.txt
+  git add sgd-feature.txt
+  git commit -qm "feat: sgd feature code"
+  git shadow feature publish
+  git checkout -q main
+  git merge -q --no-edit test-feature
+
+  # The invoking checkout holds the local base; the registry record for it
+  # is the git dir, which must not read as "another worktree" holding it.
+  git checkout -q "main@local"
+  run git shadow feature finish test-feature --no-pull
+  [ "$status" -eq 0 ]
+}

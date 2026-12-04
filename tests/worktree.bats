@@ -768,3 +768,35 @@ SH
   chmod 755 "$TEST_DIR/noentry"
   [ "$st" -eq 0 ]
 }
+
+@test "worktree_record_toplevel resolves a git-dir record to the checkout toplevel" {
+  # Under --separate-git-dir the main worktree's registry record is the
+  # common git dir; the oracle resolves it to the filesystem toplevel.
+  rm -rf .git
+  git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+  git symbolic-ref HEAD refs/heads/main
+  git add -A && git commit -qm "initial"
+
+  local rec
+  rec="$(git worktree list --porcelain | sed -n 's/^worktree //p' | head -1)"
+  [ "$rec" = "$TEST_DIR-gitdir" ]
+
+  run worktree_record_toplevel "$rec"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR" ]
+}
+
+@test "worktree_record_toplevel returns a plain worktree record unchanged" {
+  git worktree add -q "$TEST_DIR/wt1" "feat-x@local"
+  run worktree_record_toplevel "$TEST_DIR/wt1"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR/wt1" ]
+}
+
+@test "worktree_record_toplevel falls back to the record when unresolvable" {
+  run worktree_record_toplevel "$TEST_DIR/gone"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_DIR/gone" ]
+}

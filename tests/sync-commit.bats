@@ -135,12 +135,35 @@ _get_sync_body() {
   local body
   body="$(_get_sync_body main@local)"
   [[ "$body" == *"Synced commits:"* ]]
-  [[ "$body" == *"- $beta_sha fix: beta — Test User"* ]]
-  [[ "$body" == *"- $alpha_sha feat: alpha — Test User"* ]]
+  [[ "$body" == *"- $beta_sha fix: beta - Test User"* ]]
+  [[ "$body" == *"- $alpha_sha feat: alpha - Test User"* ]]
 
   # Newest first: beta line precedes alpha line.
   local beta_line alpha_line
   beta_line="$(printf '%s\n' "$body" | grep -n 'fix: beta' | cut -d: -f1)"
   alpha_line="$(printf '%s\n' "$body" | grep -n 'feat: alpha' | cut -d: -f1)"
   [ "$beta_line" -lt "$alpha_line" ]
+}
+
+@test "sync body is printable ASCII when synced subjects and authors carry non-ASCII" {
+  git checkout -q main
+  echo "v2" > file.txt
+  git add file.txt
+  local subject
+  subject=$(printf 'feat: caf\xc3\xa9 \xe2\x80\94 misc')
+  GIT_SHADOW=1 git -c user.name="\xc3\x89milie" commit -q -m "$subject"
+
+  git checkout -q main@local
+  git shadow base sync
+
+  local body
+  body="$(_get_sync_body main@local)"
+  # Every body line is printable ASCII (newline/tab excluded here since
+  # grep reads line-wise).
+  if printf '%s\n' "$body" | grep -qP '[^\x20-\x7E]'; then
+    echo "sync body carries non-ASCII bytes" >&2
+    return 1
+  fi
+  # The separator is the ASCII hyphen form.
+  [[ "$body" == *" - "* ]]
 }

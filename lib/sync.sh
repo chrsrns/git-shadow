@@ -58,7 +58,7 @@ sync_commit() {
   fi
 
   local synced
-  synced="$(git log --format='- %h %s — %an' --no-color "${start_sha}..${end_sha}" 2>/dev/null || true)"
+  synced="$(git log --format='- %h %s - %an' --no-color "${start_sha}..${end_sha}" 2>/dev/null | commit_text_ascii)"
   if [[ -n "$synced" ]]; then
     body_args+=(-m "$(printf 'Synced commits:\n%s' "$synced")")
   fi

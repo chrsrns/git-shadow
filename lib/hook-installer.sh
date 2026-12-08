@@ -137,7 +137,63 @@ hook_block_fresh() {
 # the block is regenerated in place so config changes (e.g.
 # LOCAL_COMMENT_EXCLUDE) propagate without manual hook deletion. Content above
 # the marker is preserved and the shebang is normalized to line 1.
-install_hook_file() {
+
+# Warn when an out-of-repo core.hooksPath leaves the just-installed hook
+# inert. No warning when no hooksPath is set, when the canonicalized
+# hooksPath equals the canonicalized fallback hooks dir (the fallback
+# install target IS the active hooks dir), or when the active hook file
+# is an executable chaining dispatcher carrying the dispatcher marker.
+hook_install_warn_inert() {
+  local hook_name="$1"
+  local hooks_path
+  hooks_path="$(git config --get core.hooksPath || true)"
+  hooks_path="${hooks_path%/}"
+  [[ -z "$hooks_path" ]] && return 0
+  [[ "$hooks_path" == ".husky/_" ]] && return 0
+
+  local toplevel anchored canon
+  toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || toplevel=""
+  if [[ "$hooks_path" != /* ]]; then
+    if [[ -n "$toplevel" ]]; then
+      anchored="$toplevel/$hooks_path"
+    else
+      anchored="$PWD/$hooks_path"
+    fi
+  else
+    anchored="$hooks_path"
+  fi
+  canon="$(abs_path_m "$anchored")"
+
+  # An honored in-worktree hooksPath never warns - the hooks there are live.
+  local rec wt_top canon_top
+  while IFS= read -r rec; do
+    [[ -z "$rec" ]] && continue
+    wt_top="$(worktree_record_toplevel "$rec")"
+    canon_top="$(abs_path_m "$wt_top")"
+    if [[ "$canon" == "$canon_top" || "$canon" == "$canon_top"/* ]]; then
+      return 0
+    fi
+  done < <(worktree_records 2>/dev/null | cut -f1)
+
+  local common_dir fallback_dir canon_fallback
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=""
+  [[ -z "$common_dir" ]] && return 0
+  fallback_dir="$common_dir/hooks"
+  canon_fallback="$(abs_path_m "$fallback_dir")"
+  [[ "$canon" == "$canon_fallback" ]] && return 0
+
+  # Chaining test: the active hook file is executable and carries the
+  # git-shadow hook dispatcher marker.
+  local active="$canon/$hook_name"
+  if [[ -x "$active" ]] && grep -q '^# git-shadow hook dispatcher' "$active" 2>/dev/null; then
+    return 0
+  fi
+
+  ui_warn "$hook_name hook is inert while core.hooksPath ($hooks_path) is active - copy contrib/hook-dispatcher.sh into the hooksPath directory as $hook_name to chain to repo-local hooks."
+  return 0
+}
+
+_install_hook_file_body() {
   local hook_name="$1"
   local marker="$2"
   local content="$3"
@@ -145,7 +201,20 @@ install_hook_file() {
 
   local hook_file
   hook_file="$(detect_hook_file "$hook_name")"
-  mkdir -p "$(dirname "$hook_file")"
+
+  # Write containment: the canonical hook file path must stay inside its
+  # resolved hooks directory. A symlinked hook file escaping the dir warns
+  # and is not written.
+  local hook_dir canon_dir canon_file
+  hook_dir="$(dirname "$hook_file")"
+  canon_dir="$(abs_path_m "$hook_dir")"
+  canon_file="$(abs_path_m "$hook_file")"
+  if [[ "$canon_file" != "$canon_dir"/* ]]; then
+    ui_warn "$hook_name hook file $hook_file escapes its hooks directory ($hook_dir) through a symlink - not writing."
+    return 1
+  fi
+
+  mkdir -p "$hook_dir"
 
   if [[ -f "$hook_file" ]] && grep -Fq "$marker" "$hook_file"; then
     local installed desired
@@ -196,4 +265,13 @@ install_hook_file() {
   fi
 
   ui_ok "$hook_name hook installed in: $hook_file"
+}
+
+install_hook_file() {
+  local rc=0
+  _install_hook_file_body "$@" || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    hook_install_warn_inert "$1"
+  fi
+  return "$rc"
 }

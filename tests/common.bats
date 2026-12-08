@@ -15,7 +15,7 @@ teardown() {
 
 @test "repo_root prints the worktree toplevel" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   run repo_root
   [ "$status" -eq 0 ]
@@ -30,7 +30,7 @@ teardown() {
 
 @test "repo_root prints the toplevel from a subdirectory" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   mkdir -p repo/sub/dir
   cd repo/sub/dir
   run repo_root
@@ -46,7 +46,7 @@ teardown() {
 
 @test "repo_root_or_pwd prints the toplevel inside a repo" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   run repo_root_or_pwd
   [ "$status" -eq 0 ]
@@ -58,7 +58,7 @@ teardown() {
 # subdirectory used by the tests below.
 _setup_conflict() {
   git init -qb main repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -105,7 +105,7 @@ f one.txt" ]
 
 @test "branch_exists returns 0 on an existing branch" {
   git init -qb main repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -116,7 +116,7 @@ f one.txt" ]
 
 @test "branch_exists returns 1 on a missing branch" {
   git init -qb main repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -159,7 +159,7 @@ f one.txt" ]
 
 @test "rev_path_exists finds a HEAD blob" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -172,7 +172,7 @@ f one.txt" ]
 
 @test "rev_path_exists returns 1 for a missing path" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -183,7 +183,7 @@ f one.txt" ]
 
 @test "rev_path_exists probes the staged index on an empty rev" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -198,7 +198,7 @@ f one.txt" ]
 
 @test "rev_blob_to writes a HEAD blob to a file" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -212,7 +212,7 @@ f one.txt" ]
 
 @test "rev_blob_to returns 1 on a missing object" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -223,7 +223,7 @@ f one.txt" ]
 
 @test "rev_blob_to reads the staged blob on an empty rev" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -237,7 +237,7 @@ f one.txt" ]
 
 @test "require_local_branch renders a supplied label in the refusal" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -250,7 +250,7 @@ f one.txt" ]
 
 @test "require_local_branch keeps the generic message without a label" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -263,7 +263,7 @@ f one.txt" ]
 
 @test "local_branch_refs prints only *@local shortnames sorted" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -279,7 +279,7 @@ f one.txt" ]
 
 @test "paired_public_branches emits only paired public names sorted" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -296,7 +296,7 @@ f one.txt" ]
 
 @test "require_no_in_progress_git_op aborts naming a cherry-pick" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -309,7 +309,7 @@ f one.txt" ]
 
 @test "require_no_in_progress_git_op aborts naming a merge" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -322,7 +322,7 @@ f one.txt" ]
 
 @test "require_no_in_progress_git_op aborts naming a rebase" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -335,7 +335,7 @@ f one.txt" ]
 
 @test "require_no_in_progress_git_op aborts naming a revert" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -348,7 +348,7 @@ f one.txt" ]
 
 @test "ensure_clean_repo aborts on a stopped revert like a stopped cherry-pick" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -361,7 +361,7 @@ f one.txt" ]
 
 @test "require_no_in_progress_git_op passes on a clean state" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -372,7 +372,7 @@ f one.txt" ]
 
 @test "index_dirty returns 0 on a staged change" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -387,7 +387,7 @@ f one.txt" ]
 
 @test "index_dirty returns 1 on a clean index" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"
@@ -400,7 +400,7 @@ f one.txt" ]
 
 @test "index_dirty sees staged changes from a subdirectory" {
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"

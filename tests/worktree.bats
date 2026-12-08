@@ -6,7 +6,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -775,7 +775,7 @@ SH
   # common git dir; the oracle resolves it to the filesystem toplevel.
   rm -rf .git
   git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main

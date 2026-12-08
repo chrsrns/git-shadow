@@ -4,7 +4,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -925,7 +925,7 @@ _ff_origin_rewritten_merge() {
 
   REMOTE_WORK="$(mktemp -d)"
   git clone -q "$ORIGIN_DIR" "$REMOTE_WORK"
-  git -C "$REMOTE_WORK" config core.hooksPath "$(git -C "$REMOTE_WORK" rev-parse --git-common-dir)/hooks"
+  git -C "$REMOTE_WORK" config core.hooksPath "$(git -C "$REMOTE_WORK" rev-parse --path-format=absolute --git-common-dir)/hooks"
   (
     cd "$REMOTE_WORK"
     git config user.name "Test User"
@@ -1231,7 +1231,7 @@ SH
   # record is the common git dir, not the checkout root.
   rm -rf .git
   git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -1253,7 +1253,7 @@ SH
 @test "named feature finish from a --separate-git-dir main checkout passes base exclusivity" {
   rm -rf .git
   git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main

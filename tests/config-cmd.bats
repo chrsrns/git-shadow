@@ -10,7 +10,7 @@ setup() {
   export TOOLKIT_ROOT
   cd "$TEST_DIR"
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   echo "initial" > file.txt

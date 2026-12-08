@@ -18,7 +18,7 @@ setup() {
 
   cd "$TEST_DIR"
   git init -q repo
-  git -C repo config core.hooksPath "$(git -C repo rev-parse --git-common-dir)/hooks"
+  git -C repo config core.hooksPath "$(git -C repo rev-parse --path-format=absolute --git-common-dir)/hooks"
   cd repo
   git config user.name "Test User"
   git config user.email "test@example.com"

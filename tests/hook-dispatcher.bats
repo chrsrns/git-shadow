@@ -6,7 +6,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
 
@@ -25,7 +25,7 @@ teardown() {
 }
 
 @test "dispatcher execs repo-local hook with arguments and propagates exit status" {
-  HOOKS_DIR="$(git rev-parse --git-common-dir)/hooks"
+  HOOKS_DIR="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   cat > "$HOOKS_DIR/pre-commit" <<'EOF'
 #!/bin/sh
 echo "args:$*"
@@ -39,7 +39,7 @@ EOF
 }
 
 @test "dispatcher passes stdin through to the repo-local hook" {
-  HOOKS_DIR="$(git rev-parse --git-common-dir)/hooks"
+  HOOKS_DIR="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   cat > "$HOOKS_DIR/pre-commit" <<'EOF'
 #!/bin/sh
 cat
@@ -57,7 +57,7 @@ EOF
 }
 
 @test "dispatcher exits 0 when the resolved repo hook is itself" {
-  HOOKS_DIR="$(git rev-parse --git-common-dir)/hooks"
+  HOOKS_DIR="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   cp "$DISPATCHER_DIR/pre-commit" "$HOOKS_DIR/pre-commit"
   chmod +x "$HOOKS_DIR/pre-commit"
 

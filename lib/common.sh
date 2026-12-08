@@ -532,7 +532,13 @@ git_version_at_least() {
   return 1
 }
 
-# Detect the location of the Git hooks file according to core.hooksPath and Husky conventions
+# Detect the location of the Git hooks file according to core.hooksPath
+# containment rules: an in-worktree hooksPath (canonicalized inside a
+# registered worktree toplevel) is honored as the install and detection
+# target; an out-of-repo hooksPath is ignored and the hook path resolves
+# to <git-common-dir>/hooks/<name>. `.husky/_` maps to `.husky/<name>`
+# per the raw-value husky convention. Never use `git rev-parse
+# --git-path` here - it resolves through core.hooksPath itself.
 detect_hook_file() {
   local hook_name="${1:-pre-commit}"
   local hooks_path
@@ -540,26 +546,72 @@ detect_hook_file() {
   hooks_path="$(git config --get core.hooksPath || true)"
   hooks_path="${hooks_path%/}"
 
+  # hooks/ is shared across worktrees; --git-common-dir resolves to the
+  # common git dir even inside a linked worktree, where .git is a file.
+  local common_dir fallback
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=""
+  if [[ -n "$common_dir" ]]; then
+    fallback="$common_dir/hooks/$hook_name"
+  else
+    fallback=".git/hooks/$hook_name"
+  fi
+
   if [[ -z "$hooks_path" ]]; then
-    # hooks/ is shared across worktrees; --git-path resolves it to the
-    # common .git dir even inside a linked worktree, where .git is a file.
-    local resolved
-    resolved="$(git rev-parse --git-path "hooks/$hook_name" 2>/dev/null)" || resolved=""
-    if [[ -n "$resolved" ]]; then
-      printf '%s\n' "$resolved"
+    printf '%s\n' "$fallback"
+    return
+  fi
+
+  # Husky uses .husky/_ as internal hooksPath, but project hooks live in
+  # .husky/ - the raw-value husky convention key.
+  if [[ "$hooks_path" == ".husky/_" ]]; then
+    local husky_top
+    husky_top="$(git rev-parse --show-toplevel 2>/dev/null)" || husky_top=""
+    if [[ -n "$husky_top" ]]; then
+      printf '%s\n' "$husky_top/.husky/$hook_name"
     else
-      printf '%s\n' ".git/hooks/$hook_name"
+      printf '%s\n' ".husky/$hook_name"
     fi
     return
   fi
 
-  # Husky uses .husky/_ as internal hooksPath, but project hooks live in .husky/
-  if [[ "$hooks_path" == ".husky/_" ]]; then
-    printf '%s\n' ".husky/$hook_name"
-    return
+  # A relative hooksPath anchors at the invoking worktree's toplevel
+  # (git's own anchoring), never at cwd, so an install invoked from a
+  # subdirectory lands in the same place.
+  local toplevel anchored canon
+  toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || toplevel=""
+  if [[ "$hooks_path" != /* ]]; then
+    if [[ -n "$toplevel" ]]; then
+      anchored="$toplevel/$hooks_path"
+    else
+      anchored="$PWD/$hooks_path"
+    fi
+  else
+    anchored="$hooks_path"
   fi
+  canon="$(abs_path_m "$anchored")"
 
-  printf '%s\n' "$hooks_path/$hook_name"
+  # Honor the hooksPath iff it canonicalizes inside a registered
+  # worktree toplevel. Raw records may be gitdirs under
+  # --separate-git-dir/submodule layouts, so each record resolves
+  # through worktree_record_toplevel before comparison. A symlinked
+  # in-repo dir escaping the toplevel fails canonical containment and
+  # is therefore not honored.
+  local honored=1 rec wt_top canon_top
+  while IFS= read -r rec; do
+    [[ -z "$rec" ]] && continue
+    wt_top="$(worktree_record_toplevel "$rec")"
+    canon_top="$(abs_path_m "$wt_top")"
+    if [[ "$canon" == "$canon_top" || "$canon" == "$canon_top"/* ]]; then
+      honored=0
+      break
+    fi
+  done < <(worktree_records 2>/dev/null | cut -f1)
+
+  if [[ "$honored" -eq 0 ]]; then
+    printf '%s\n' "$canon/$hook_name"
+  else
+    printf '%s\n' "$fallback"
+  fi
 }
 
 # Normalize tool-generated commit text to printable ASCII (0x20-0x7E plus

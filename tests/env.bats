@@ -67,7 +67,7 @@ EOF
 }
 @test "load_env anchors project config to the worktree toplevel from a subdirectory" {
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   printf 'LOCAL_SUFFIX="@toplevel"\n' > "$PWD/.git-shadow.env"
   mkdir -p sub/deeper
   cd sub/deeper
@@ -79,7 +79,7 @@ EOF
 
 @test "load_env does not read a subdirectory .git-shadow.env" {
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   mkdir -p sub
   printf 'LOCAL_SUFFIX="@subdir"\n' > "sub/.git-shadow.env"
   cd sub

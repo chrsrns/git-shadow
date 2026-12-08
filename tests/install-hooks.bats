@@ -6,7 +6,7 @@ setup() {
   export TOOLKIT_ROOT
   cd "$TEST_DIR"
   git init -q
-  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   PATH="$TOOLKIT_ROOT/bin:$PATH"
@@ -212,4 +212,108 @@ EOF2
 
   [ -f "$TEST_DIR/hook-count" ]
   [ "$(wc -l < "$TEST_DIR/hook-count")" -eq 1 ]
+}
+
+# ---------------------------------------------------------------------------
+# core.hooksPath containment (V338/V339)
+# ---------------------------------------------------------------------------
+
+@test "out-of-repo hooksPath installs to the repo hooks dir with inert warning" {
+  outside="$(mktemp -d)"
+  git config core.hooksPath "$outside"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f ".git/hooks/pre-commit" ]
+  [ ! -e "$outside/pre-commit" ]
+  [[ "$output" == *"inert"* ]]
+  [[ "$output" == *"hook-dispatcher"* ]]
+  rm -rf "$outside"
+}
+
+@test "in-repo .githooks hooksPath is honored as install target without warning" {
+  git config core.hooksPath ".githooks"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f ".githooks/pre-commit" ]
+  [[ "$output" != *"inert"* ]]
+}
+
+@test "husky .husky/_ hooksPath still redirects to .husky/<name>" {
+  git config core.hooksPath ".husky/_"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f ".husky/pre-commit" ]
+  [ ! -e ".husky/_/pre-commit" ]
+}
+
+@test "install from a subdirectory lands toplevel-anchored" {
+  git config core.hooksPath ".githooks"
+  mkdir -p sub/dir
+  run bash -c "cd sub/dir && git shadow install-hooks"
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_DIR/.githooks/pre-commit" ]
+}
+
+@test "hooksPath equal to the fallback hooks dir warns nothing" {
+  abs_fallback="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+  git config core.hooksPath "$abs_fallback"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"inert"* ]]
+}
+
+@test "absolute in-toplevel hooksPath stays honored invoked from a linked worktree" {
+  mkdir -p .githooks
+  abs="$TEST_DIR/.githooks"
+  git config core.hooksPath "$abs"
+  git worktree add -q "$TEST_DIR/wt" -b wt-branch 2>/dev/null
+  run bash -c "cd '$TEST_DIR/wt' && git shadow install-hooks"
+  [ "$status" -eq 0 ]
+  [ -f "$abs/pre-commit" ]
+  [[ "$output" != *"inert"* ]]
+}
+
+@test "symlinked in-repo hooksPath dir escaping the toplevel is ignored" {
+  outside="$(mktemp -d)"
+  ln -s "$outside" .githooks-link
+  git config core.hooksPath ".githooks-link"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f ".git/hooks/pre-commit" ]
+  [ ! -e "$outside/pre-commit" ]
+  rm -rf "$outside"
+}
+
+@test "separate-git-dir fixture honors in-toplevel .githooks and falls back to commondir hooks" {
+  sep="$(mktemp -d)"
+  git init -q --separate-git-dir "$sep-gitdir" "$sep"
+  cd "$sep"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+  git config user.name "Test User"
+  git config user.email "test@example.com"
+
+  # Unset hooksPath: install target is the common gitdir hooks dir.
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f "$sep-gitdir/hooks/pre-commit" ]
+
+  # In-toplevel .githooks is honored even though the registry record is the gitdir.
+  git config core.hooksPath ".githooks"
+  rm -f "$sep-gitdir/hooks/pre-commit" "$sep-gitdir/hooks/pre-push"
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ -f "$sep/.githooks/pre-commit" ]
+  rm -rf "$sep" "$sep-gitdir"
+}
+
+@test "symlinked hook file escaping its hooks dir warns and is not written" {
+  outside="$(mktemp -d)/outside-target"
+  echo "untouched" > "$outside"
+  mkdir -p .git/hooks
+  ln -s "$outside" .git/hooks/pre-commit
+  run git shadow install-hooks
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"escapes"* ]]
+  [ "$(cat "$outside")" = "untouched" ]
+  rm -f .git/hooks/pre-commit "$outside"
 }

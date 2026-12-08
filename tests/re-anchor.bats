@@ -4,6 +4,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
 
@@ -37,6 +38,7 @@ setup() {
   # Rewrite feature-foo on the remote: checkout, amend the last commit, force push
   REMOTE_WORK="$(mktemp -d)"
   git clone -q "$ORIGIN_DIR" "$REMOTE_WORK"
+  git -C "$REMOTE_WORK" config core.hooksPath "$(git -C "$REMOTE_WORK" rev-parse --git-common-dir)/hooks"
   cd "$REMOTE_WORK"
   git checkout -q feature-foo
   echo "v2" > file.txt

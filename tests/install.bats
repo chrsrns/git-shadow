@@ -38,6 +38,7 @@ make_bare_toolkit() {
   ln -sf "$TOOLKIT_ROOT/bin/git-shadow" "$BIN_DIR/git-shadow"
   # 'doctor' sources all lib/ files — fails if TOOLKIT_ROOT is wrong
   mkdir -p "$BIN_DIR/repo" && cd "$BIN_DIR/repo" && git init -q
+  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
   git config user.name "Test" && git config user.email "t@t.com"
   "$BIN_DIR/git-shadow" install-hooks >/dev/null
   "$BIN_DIR/git-shadow" agents sync >/dev/null

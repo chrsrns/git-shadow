@@ -5,6 +5,7 @@ setup() {
   BARE_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
 
@@ -165,6 +166,7 @@ PY
   U_DIR="$(mktemp -d)"
   cd "$U_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main

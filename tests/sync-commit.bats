@@ -196,3 +196,29 @@ _get_sync_body() {
   # Source: line present and ASCII-clean; branch bytes dropped whole.
   [[ "$body" == *"Source: feature/caf"* ]]
 }
+
+@test "sync Finished feature line is ASCII when the feature branch name carries non-ASCII" {
+  local fname
+  fname=$(printf 'feature/caf\xc3\xa9')
+  git shadow feature start "$fname"
+
+  git checkout -q "$fname@local"
+  echo "feature code" > feature.txt
+  git add feature.txt
+  git commit -q -m "feat: feature code"
+  git shadow feature publish
+
+  git checkout -q main
+  GIT_SHADOW=1 git merge -q --no-edit "$fname"
+
+  git checkout -q "$fname@local"
+  git shadow feature finish --no-pull
+
+  local body
+  body="$(_get_sync_body main@local)"
+  if printf '%s\n' "$body" | grep -qP '[^\x20-\x7E]'; then
+    echo "sync body carries non-ASCII bytes" >&2
+    return 1
+  fi
+  [[ "$body" == *"Finished feature: feature/caf"* ]]
+}

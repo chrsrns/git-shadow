@@ -317,3 +317,12 @@ EOF2
   [ "$(cat "$outside")" = "untouched" ]
   rm -f .git/hooks/pre-commit "$outside"
 }
+
+@test "hooksPath equal to the fallback hooks dir warns nothing invoked from a linked worktree" {
+  abs_fallback="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+  git config core.hooksPath "$abs_fallback"
+  git worktree add -q "$TEST_DIR/wt-eq" -b wt-eq-branch 2>/dev/null
+  run bash -c "cd '$TEST_DIR/wt-eq' && git shadow install-hooks"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"inert"* ]]
+}

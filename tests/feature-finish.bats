@@ -1412,6 +1412,12 @@ SH
   replayed="$(git log --format='%s' --grep='git-shadow-source-memory' main@local 2>/dev/null | head -1)"
   replayed="$(git log --format='%H %s' main@local | grep 'reasoning' | head -1 | cut -d' ' -f2-)"
   [ "$replayed" = "[MEMORY] caf reasoning" ]
+
+  # Provenance trailers survive normalization intact.
+  local replayed_body
+  replayed_body="$(git log --format='%H%x00%b' main@local | grep -A2 'reasoning' | head -3)"
+  replayed_body="$(git log --format='%b' main@local | grep 'git-shadow-source-memory' | head -1)"
+  [[ "$replayed_body" == *"git-shadow-source-memory: $mem_sha"* ]]
 }
 
 @test "feature finish replays an ASCII memory subject byte-identical and silent" {

@@ -207,8 +207,8 @@ doctor_hooks_check() {
         local hname active
         for hname in pre-commit pre-push; do
           active="$canon/$hname"
-          if [[ -f "$active" ]] && grep -qF "git-shadow $hname hook" "$active" 2>/dev/null; then
-            ui_warn "hooks: git-shadow $hname block found in shared out-of-repo hooksPath file ($active) - the guards fire in every repository on this machine. Remove the block manually (from the marker line through the end of the block); --fix does not touch out-of-repo files."
+          if [[ -f "$active" ]] && { grep -qF "git-shadow pre-commit hook" "$active" 2>/dev/null || grep -qF "git-shadow pre-push hook" "$active" 2>/dev/null; }; then
+            ui_warn "hooks: git-shadow hook block found in shared out-of-repo hooksPath file ($active) - the guards fire in every repository on this machine. Remove the block manually (from the marker line through the end of the block); --fix does not touch out-of-repo files."
             issues=1
           fi
           if [[ ! -x "$active" ]] || ! grep -q '^# git-shadow hook dispatcher' "$active" 2>/dev/null; then

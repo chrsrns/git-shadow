@@ -801,6 +801,18 @@ STATE_EOF
   rm -rf "$outside"
 }
 
+@test "doctor warns when the hooksPath file carries only the other hook block" {
+  outside="$(mktemp -d)"
+  cp .git/hooks/pre-push "$outside/pre-commit"
+  chmod +x "$outside/pre-commit"
+  git config core.hooksPath "$outside"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git-shadow hook block"* ]]
+  rm -rf "$outside"
+}
+
 @test "doctor warns inert hooks when out-of-repo hooksPath lacks a chaining dispatcher" {
   outside="$(mktemp -d)"
   git config core.hooksPath "$outside"

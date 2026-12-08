@@ -165,6 +165,61 @@ doctor_hooks_check() {
     fi
   fi
 
+  # Out-of-repo core.hooksPath checks: stale git-shadow blocks in the
+  # shared file (report-only, --fix never touches out-of-repo files) and
+  # inert managed hooks when no chaining dispatcher is in place.
+  local hooks_path
+  hooks_path="$(git config --get core.hooksPath || true)"
+  hooks_path="${hooks_path%/}"
+  if [[ -n "$hooks_path" && "$hooks_path" != ".husky/_" ]]; then
+    local toplevel anchored canon
+    toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || toplevel=""
+    if [[ "$hooks_path" != /* ]]; then
+      if [[ -n "$toplevel" ]]; then
+        anchored="$toplevel/$hooks_path"
+      else
+        anchored="$PWD/$hooks_path"
+      fi
+    else
+      anchored="$hooks_path"
+    fi
+    canon="$(abs_path_m "$anchored")"
+
+    # Skip when the hooksPath is honored in-worktree (hooks there are live).
+    local honored=1 rec wt_top canon_top
+    while IFS= read -r rec; do
+      [[ -z "$rec" ]] && continue
+      wt_top="$(worktree_record_toplevel "$rec")"
+      canon_top="$(abs_path_m "$wt_top")"
+      if [[ "$canon" == "$canon_top" || "$canon" == "$canon_top"/* ]]; then
+        honored=0
+        break
+      fi
+    done < <(worktree_records 2>/dev/null | cut -f1)
+
+    if [[ "$honored" -ne 0 ]]; then
+      # Fallback-equality short-circuit: the fallback install target IS
+      # the active hooks dir - hooks live, nothing to warn.
+      local common_dir canon_fallback
+      common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common_dir=""
+      canon_fallback="$(abs_path_m "$common_dir/hooks")"
+      if [[ -n "$common_dir" && "$canon" != "$canon_fallback" ]]; then
+        local hname active
+        for hname in pre-commit pre-push; do
+          active="$canon/$hname"
+          if [[ -f "$active" ]] && grep -qF "git-shadow $hname hook" "$active" 2>/dev/null; then
+            ui_warn "hooks: git-shadow $hname block found in shared out-of-repo hooksPath file ($active) - the guards fire in every repository on this machine. Remove the block manually (from the marker line through the end of the block); --fix does not touch out-of-repo files."
+            issues=1
+          fi
+          if [[ ! -x "$active" ]] || ! grep -q '^# git-shadow hook dispatcher' "$active" 2>/dev/null; then
+            ui_warn "hooks: $hname is inert while out-of-repo core.hooksPath ($hooks_path) is active - copy contrib/hook-dispatcher.sh into the hooksPath directory as $hname to chain to repo-local hooks."
+            issues=1
+          fi
+        done
+      fi
+    fi
+  fi
+
   if [[ $issues -eq 0 ]]; then
     ui_ok "hooks: pre-commit and pre-push up to date"
   fi

@@ -167,3 +167,32 @@ _get_sync_body() {
   # The separator is the ASCII hyphen form.
   [[ "$body" == *" - "* ]]
 }
+
+@test "sync subject and body lines are ASCII when branch names carry non-ASCII" {
+  local fname
+  fname=$(printf 'feature/caf\xc3\xa9')
+  git shadow feature start "$fname"
+
+  git checkout -q "$fname"
+  echo "feature code" > feature.txt
+  git add feature.txt
+  GIT_SHADOW=1 git commit -q -m "feat: feature code"
+
+  git checkout -q "$fname@local"
+  git shadow feature sync
+
+  local subject body
+  subject="$(_get_sync_subject "$fname@local")"
+  body="$(_get_sync_body "$fname@local")"
+
+  if printf '%s' "$subject" | grep -qP '[^\x20-\x7E]'; then
+    echo "sync subject carries non-ASCII bytes: $subject" >&2
+    return 1
+  fi
+  if printf '%s\n' "$body" | grep -qP '[^\x20-\x7E]'; then
+    echo "sync body carries non-ASCII bytes" >&2
+    return 1
+  fi
+  # Source: line present and ASCII-clean; branch bytes dropped whole.
+  [[ "$body" == *"Source: feature/caf"* ]]
+}

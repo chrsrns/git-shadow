@@ -1449,3 +1449,21 @@ SH
   replayed="$(git log --format='%s' main@local | grep 'subject-line-one' | head -1)"
   [ "$replayed" = "[MEMORY] subject-line-one line-two-inject" ]
 }
+
+@test "feature finish --mark-applied normalizes a non-ASCII copied subject and informs" {
+  git checkout -q "test-feature@local"
+  echo "local note" > notes.md
+  git add notes.md
+  local bad_subject
+  bad_subject=$(printf '[MEMORY] caf\xc3\xa9 note')
+  git commit -qm "$bad_subject"
+  sha="$(git rev-parse HEAD)"
+
+  run git shadow feature finish --mark-applied "$sha"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ormalized"* ]]
+
+  local copied
+  copied="$(git log -1 --format='%s' main@local)"
+  [ "$copied" = "[MEMORY] caf note" ]
+}

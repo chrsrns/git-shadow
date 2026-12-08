@@ -41,14 +41,15 @@ sync_commit() {
   short_start="$(git rev-parse --short "$start_sha")"
   short_end="$(git rev-parse --short "$end_sha")"
 
-  local subject="[SYNC] $local_branch: net diff from $public_branch ($short_start..$short_end)"
+  local subject
+  subject="[SYNC] $(commit_subject_ascii "$local_branch"): net diff from $(commit_subject_ascii "$public_branch") ($short_start..$short_end)"
 
   local -a body_args=()
-  body_args+=(-m "Source: $public_branch")
+  body_args+=(-m "Source: $(printf '%s' "$public_branch" | commit_text_ascii)")
   body_args+=(-m "Range: $start_sha..$end_sha")
 
   if [[ -n "$source_branch" ]]; then
-    body_args+=(-m "Finished feature: $source_branch")
+    body_args+=(-m "Finished feature: $(printf '%s' "$source_branch" | commit_text_ascii)")
   fi
 
   local pids

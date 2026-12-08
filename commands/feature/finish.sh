@@ -814,7 +814,12 @@ if [[ -n "$MARK_APPLIED" ]]; then
       return 1
     fi
 
-    subject="$(git log -1 --format='%s' "$target_sha")"
+    local raw_subject
+    raw_subject="$(git log -1 --format='%s' "$target_sha")"
+    subject="$(commit_subject_ascii "$raw_subject")"
+    if [[ "$subject" != "$raw_subject" ]]; then
+      ui_info "Normalized copied memory subject to printable ASCII (source: $target_sha)."
+    fi
     pid="$(patch_id_for "$target_sha")"
     tree="$(git rev-parse "$LOCAL_BASE^{tree}")"
     parent="$(git rev-parse "$LOCAL_BASE")"

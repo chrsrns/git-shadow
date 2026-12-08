@@ -68,7 +68,7 @@ else
 fi
 
 if index_dirty; then
-  env GIT_SHADOW=1 git -C "$REPO_ROOT" commit -m "[MEMORY] remove local patch for $RELPATH" -- "$SIDECAR" >/dev/null
+  env GIT_SHADOW=1 git -C "$REPO_ROOT" commit -m "$(commit_subject_ascii "[MEMORY] remove local patch for $RELPATH")" -- "$SIDECAR" >/dev/null
 fi
 
 patches_prune_empty_parents "$SIDECAR_ABS"

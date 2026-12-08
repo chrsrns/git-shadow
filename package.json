@@ -1,7 +1,7 @@
 {
   "name": "git-shadow",
   "version": "1.6.0",
-  "description": "Shadow branch pattern utilities for Git — keep local thinking artifacts without polluting the shared repository.",
+  "description": "Shadow branch pattern utilities for Git \u2014 keep local thinking artifacts without polluting the shared repository.",
   "homepage": "https://github.com/chrsrns/git-shadow",
   "repository": {
     "type": "git",
@@ -15,6 +15,7 @@
     "bin/",
     "commands/",
     "config/",
+    "contrib/",
     "lib/",
     "AGENTS.template.md",
     "AGENTS.template.ultra.md",

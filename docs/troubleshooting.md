@@ -29,6 +29,7 @@ This page covers failure recovery for the most common situations where git shado
 13. [Worktree issues](#13-worktree-issues)
 14. [Local patches](#14-local-patches)
 15. [Stacked feature pairs](#15-stacked-feature-pairs)
+16. [User-global `core.hooksPath`](#16-user-global-corehookspath)
 
 ---
 
@@ -597,3 +598,23 @@ This stores the change as a unified-diff sidecar in `.git-shadow/patches/package
 - **`doctor` warns about a cycle or a chain past depth 8.** Hand-written or stale `shadow-parent` links are involved; break the named leg with `feature reparent` or `git config --unset`.
 - **`feature finish --keep-worktree` left `<name>@local` with a `shadow-parent`.** The kept local branch retains the config; clear it with `git config --unset branch.<name>@local.shadow-parent` or `feature reparent`.
 - **Publishable count on a child grew after the parent's `@local` was deleted.** When only the local half of the parent dies and the parent was already merged, non-`[MEMORY]` commits that lived on `<parent>@local` can fall into the child's publishable range through the missing-base fallback. Audit with `git shadow check public <name>` before publishing.
+
+---
+
+## 16. User-global `core.hooksPath`
+
+**Scenario:** You (or a tool) set a machine-wide hooks directory, e.g. `git config --global core.hooksPath ~/.githooks`. Git then ignores every repository's own `.git/hooks/` directory machine-wide.
+
+**Common symptoms and recovery:**
+
+- **Commits or pushes in non-git-shadow repos are rejected with `[git-shadow] Refusing ...`.** Older git-shadow versions installed their hook blocks into the hooksPath directory itself, so the guards fire in every repository. Fix: remove the git-shadow blocks (from `# git-shadow pre-commit hook` / `# git-shadow pre-push hook` through the end of the block) from the shared files in the hooksPath directory, then re-run `git shadow install-hooks` in each git-shadow repo — current versions install into the repository's own hooks directory regardless of the global setting. `git shadow doctor` warns when it finds git-shadow blocks in an out-of-repo hooksPath file.
+- **`git shadow install-hooks` warns that the hooks are inert.** With an out-of-repo `core.hooksPath` active, git never executes the repository's own hooks, so the freshly installed git-shadow guards do not fire. To keep both a global hook setup and per-repo hooks, copy `contrib/hook-dispatcher.sh` from the git-shadow installation once per hook name into the global hooks directory:
+
+  ```bash
+  cp contrib/hook-dispatcher.sh ~/.githooks/pre-commit
+  cp contrib/hook-dispatcher.sh ~/.githooks/pre-push
+  chmod +x ~/.githooks/pre-commit ~/.githooks/pre-push
+  ```
+
+  Each copy re-dispatches to the repository's own hook of the same name when one exists (passing arguments and stdin through) and does nothing otherwise. If the global file already has content you want to keep, merge the dispatcher logic manually — the copy must end up as the file git executes.
+- **A feature worktree is missing the guards when the project uses an in-repo hooksPath like `.githooks/`.** Hook files that live in the working tree only exist in a fresh worktree if they are committed. Commit `.githooks/` before using `git shadow feature start --worktree` so every worktree carries them; untracked hook files do not propagate.

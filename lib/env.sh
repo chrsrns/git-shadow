@@ -62,5 +62,7 @@ load_env() {
   # empty/blank prefix emits unclassifiable subjects.
   if [[ -z "${SHADOW_COMMIT_PREFIX:-}" || "$SHADOW_COMMIT_PREFIX" =~ ^[[:space:]]*$ || "$SHADOW_COMMIT_PREFIX" == "[CHECKPOINT]"* || "$SHADOW_COMMIT_PREFIX" == "[SYNC]"* ]]; then
     printf '⚠️  [git-shadow] SHADOW_COMMIT_PREFIX "%s" is invalid (empty, blank, or collides with [CHECKPOINT]/[SYNC]).\n' "${SHADOW_COMMIT_PREFIX:-}" >&2
+  elif [[ "$SHADOW_COMMIT_PREFIX" != "$(printf '%s' "$SHADOW_COMMIT_PREFIX" | LC_ALL=C tr -dc '\040-\176')" ]]; then
+    printf '⚠️  [git-shadow] SHADOW_COMMIT_PREFIX "%s" contains non-printable-ASCII bytes; normalized sidecar subjects would lose memory-class classification.\n' "${SHADOW_COMMIT_PREFIX:-}" >&2
   fi
 }

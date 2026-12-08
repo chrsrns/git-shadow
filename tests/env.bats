@@ -88,3 +88,20 @@ EOF
   load_env
   [ "$LOCAL_SUFFIX" = "@local" ]
 }
+
+
+@test "load_env warns on a non-printable-ASCII SHADOW_COMMIT_PREFIX" {
+  printf 'SHADOW_COMMIT_PREFIX="[M\xc3\xa9M]"
+' > "$PWD/.git-shadow.env"
+  source "$TOOLKIT_ROOT/lib/env.sh"
+  run load_env
+  [[ "$output" == *"SHADOW_COMMIT_PREFIX"* ]]
+}
+
+@test "load_env stays silent on an ASCII SHADOW_COMMIT_PREFIX" {
+  printf 'SHADOW_COMMIT_PREFIX="[LOCAL]"
+' > "$PWD/.git-shadow.env"
+  source "$TOOLKIT_ROOT/lib/env.sh"
+  run load_env
+  [[ "$output" != *"SHADOW_COMMIT_PREFIX"* ]]
+}

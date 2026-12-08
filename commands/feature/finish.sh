@@ -410,8 +410,12 @@ finish_merge_sidecars() {
 # Stage and commit the [MEMORY] replay, recording the source SHA and patch-id.
 finish_commit_memory() {
   local sha="$1"
-  local subject memory_pid
-  subject="$(git log -1 --format='%s' "$sha")"
+  local subject memory_pid raw_subject
+  raw_subject="$(git log -1 --format='%s' "$sha")"
+  subject="$(commit_subject_ascii "$raw_subject")"
+  if [[ "$subject" != "$raw_subject" ]]; then
+    ui_info "Normalized replayed memory subject to printable ASCII (source: $sha)."
+  fi
   memory_pid="$(patch_id_for "$sha")"
 
   sync_stage_all

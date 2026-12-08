@@ -1393,3 +1393,59 @@ SH
   [[ "$output" == *"backlog"* || "$output" == *"publishable"* ]]
   git rev-parse --verify "feature-2@local" >/dev/null
 }
+
+@test "feature finish normalizes a non-ASCII replayed memory subject and informs" {
+  echo "note" > notes.md
+  git add notes.md
+  bad_subject=$(printf '[MEMORY] caf\xc3\xa9 reasoning')
+  git commit -qm "$bad_subject"
+  local mem_sha
+  mem_sha="$(git rev-parse HEAD)"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$mem_sha"* ]]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log -1 --format='%s' --grep='reapply\|reasoning\|caf' main@local | head -1)"
+  replayed="$(git log --format='%s' --grep='git-shadow-source-memory' main@local 2>/dev/null | head -1)"
+  replayed="$(git log --format='%H %s' main@local | grep 'reasoning' | head -1 | cut -d' ' -f2-)"
+  [ "$replayed" = "[MEMORY] caf reasoning" ]
+}
+
+@test "feature finish replays an ASCII memory subject byte-identical and silent" {
+  echo "note" > notes.md
+  git add notes.md
+  git commit -qm "[MEMORY] plain ascii reasoning"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"normalized"* ]]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log --format='%s' main@local | grep 'reasoning' | head -1)"
+  [ "$replayed" = "[MEMORY] plain ascii reasoning" ]
+}
+
+@test "feature finish replays a newline-carrying memory subject single-line" {
+  echo "note" > notes.md
+  git add notes.md
+  # Commit with a multiline -m creates a single-line subject plus body;
+  # a true newline in the subject is only possible via commit-tree, so
+  # simulate the legacy shape directly.
+  local tree parent blob_commit
+  tree="$(git write-tree)"
+  parent="$(git rev-parse HEAD)"
+  blob_commit="$(printf '[MEMORY] subject-line-one\nline-two-inject\n\nbody' | git commit-tree "$tree" -p "$parent")"
+  git reset -q --hard "$blob_commit"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log --format='%s' main@local | grep 'subject-line-one' | head -1)"
+  [ "$replayed" = "[MEMORY] subject-line-one line-two-inject" ]
+}

@@ -561,3 +561,29 @@ detect_hook_file() {
 
   printf '%s\n' "$hooks_path/$hook_name"
 }
+
+# Normalize tool-generated commit text to printable ASCII (0x20-0x7E plus
+# newline and tab). Bytes outside the set are dropped; multibyte UTF-8
+# sequences vanish whole because all their bytes are >= 0x80.
+# Single normalization oracle - call sites must not re-roll sed/tr.
+commit_text_ascii() {
+  LC_ALL=C tr -dc '\011\012\040-\176'
+}
+
+# Normalize a tool-composed subject for memory-class safety: when the subject
+# begins with the configured SHADOW_COMMIT_PREFIX (byte-prefix match), the
+# prefix passes verbatim and the tail is normalized; otherwise the whole
+# subject is normalized. Subject normalization additionally drops newline and
+# tab - a subject is single-line.
+commit_subject_ascii() {
+  local subject="$1"
+  local prefix="${SHADOW_COMMIT_PREFIX:-}"
+  local tail
+  if [[ -n "$prefix" && "${subject:0:${#prefix}}" == "$prefix" ]]; then
+    tail="${subject:${#prefix}}"
+    tail="$(printf '%s' "$tail" | commit_text_ascii | tr -d '\012\011')"
+    printf '%s%s' "$prefix" "$tail"
+  else
+    printf '%s' "$subject" | commit_text_ascii | tr -d '\012\011'
+  fi
+}

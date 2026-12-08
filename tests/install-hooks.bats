@@ -273,6 +273,21 @@ EOF2
   [[ "$output" != *"inert"* ]]
 }
 
+@test "symlinked .husky dir escaping the toplevel is not honored" {
+  outside="$(mktemp -d)"
+  rm -rf .husky 2>/dev/null || true
+  ln -s "$outside" .husky
+  git config core.hooksPath ".husky/_"
+
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [ ! -e "$outside/pre-commit" ]
+  grep -q 'git-shadow pre-commit hook' .git/hooks/pre-commit
+
+  rm -f .husky
+  rm -rf "$outside"
+}
+
 @test "symlinked in-repo hooksPath dir escaping the toplevel is ignored" {
   outside="$(mktemp -d)"
   ln -s "$outside" .githooks-link

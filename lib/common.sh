@@ -577,16 +577,11 @@ detect_hook_file() {
   fi
 
   # Husky uses .husky/_ as internal hooksPath, but project hooks live in
-  # .husky/ - the raw-value husky convention key.
+  # .husky/ - the raw-value husky convention key. The resolution falls
+  # through to the shared canonicalization and containment test below,
+  # so a symlinked .husky escaping the toplevel is not honored.
   if [[ "$hooks_path" == ".husky/_" ]]; then
-    local husky_top
-    husky_top="$(git rev-parse --show-toplevel 2>/dev/null)" || husky_top=""
-    if [[ -n "$husky_top" ]]; then
-      printf '%s\n' "$husky_top/.husky/$hook_name"
-    else
-      printf '%s\n' ".husky/$hook_name"
-    fi
-    return
+    hooks_path=".husky"
   fi
 
   # A relative hooksPath anchors at the invoking worktree's toplevel

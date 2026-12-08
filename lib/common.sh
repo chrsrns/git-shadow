@@ -494,7 +494,22 @@ index_dirty() {
 ensure_clean_repo() {
   require_no_in_progress_git_op
 
-  if ! patches_overlay_clean; then
+  # The two detect_hook_file-resolved managed hook paths never count as
+  # gate-blocking dirt (unconditional - install-hooks runs in a
+  # subprocess of the op, so no in-op signal could reach the gate).
+  # patches_classify_path still classifies them honestly, so status
+  # reports their dirt; worktree_is_dirty stays non-exempt.
+  local gate_root pc_rel pp_rel
+  gate_root="$(repo_root 2>/dev/null)" || gate_root=""
+  pc_rel="$(detect_hook_file pre-commit 2>/dev/null)"
+  pp_rel="$(detect_hook_file pre-push 2>/dev/null)"
+  if [[ -n "$gate_root" ]]; then
+    pc_rel="${pc_rel#$gate_root/}"
+    pp_rel="${pp_rel#$gate_root/}"
+  else
+    pc_rel=""; pp_rel=""
+  fi
+  if ! patches_overlay_clean "$pc_rel" "$pp_rel"; then
     if index_dirty; then
       ui_error "Working tree contains staged but uncommitted changes."
     else

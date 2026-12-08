@@ -666,6 +666,11 @@ patches_unapplied_sidecars() {
 # Fails closed: a failed `git status` enumeration returns 1 rather than
 # reporting the tree clean.
 patches_overlay_clean() {
+  # Optional extra exempt relpaths (relative to the repo root). Used by
+  # ensure_clean_repo for the detect_hook_file-resolved managed hook
+  # paths - those never count as gate-blocking dirt. Callers that must
+  # stay non-exempt (worktree_is_dirty) pass nothing.
+  local exempt_a="${1:-}" exempt_b="${2:-}"
   local _PCTX_ROOT _PCTX_WTSET
   _PCTX_ROOT="$(repo_root)" || return 1
   _patches_classify_ctx
@@ -688,6 +693,9 @@ patches_overlay_clean() {
     [[ -z "$rec" ]] && continue
     status="${rec:0:2}"
     path="${rec:3}"
+    if [[ -n "$exempt_a" && "$path" == "$exempt_a" ]] || [[ -n "$exempt_b" && "$path" == "$exempt_b" ]]; then
+      continue
+    fi
     class="$(patches_classify_path "$status" "$path")" || return 1
     case "$class" in
       clean|patch) ;;

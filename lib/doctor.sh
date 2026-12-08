@@ -171,7 +171,11 @@ doctor_hooks_check() {
   local hooks_path
   hooks_path="$(git config --get core.hooksPath || true)"
   hooks_path="${hooks_path%/}"
-  if [[ -n "$hooks_path" && "$hooks_path" != ".husky/_" ]]; then
+  # Husky raw-value key remaps to the project hooks dir, matching
+  # detect_hook_file: a contained .husky is honored (live) and skips
+  # below, while a symlinked escape fails containment and warns.
+  [[ "$hooks_path" == ".husky/_" ]] && hooks_path=".husky"
+  if [[ -n "$hooks_path" ]]; then
     local toplevel anchored canon
     toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || toplevel=""
     if [[ "$hooks_path" != /* ]]; then

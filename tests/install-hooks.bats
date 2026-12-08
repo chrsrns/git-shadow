@@ -273,6 +273,21 @@ EOF2
   [[ "$output" != *"inert"* ]]
 }
 
+@test "symlinked .husky escape warns inert and names the dispatcher" {
+  outside="$(mktemp -d)"
+  rm -rf .husky 2>/dev/null || true
+  ln -s "$outside" .husky
+  git config core.hooksPath ".husky/_"
+
+  run git shadow install-hooks
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"inert"* ]]
+  [[ "$output" == *"hook-dispatcher"* ]]
+
+  rm -f .husky
+  rm -rf "$outside"
+}
+
 @test "symlinked .husky dir escaping the toplevel is not honored" {
   outside="$(mktemp -d)"
   rm -rf .husky 2>/dev/null || true

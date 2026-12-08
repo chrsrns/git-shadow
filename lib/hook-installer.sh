@@ -149,7 +149,10 @@ hook_install_warn_inert() {
   hooks_path="$(git config --get core.hooksPath || true)"
   hooks_path="${hooks_path%/}"
   [[ -z "$hooks_path" ]] && return 0
-  [[ "$hooks_path" == ".husky/_" ]] && return 0
+  # Husky raw-value key remaps to the project hooks dir, matching
+  # detect_hook_file: a contained .husky is honored (live) and skips
+  # below, while a symlinked escape fails containment and warns.
+  [[ "$hooks_path" == ".husky/_" ]] && hooks_path=".husky"
 
   local toplevel anchored canon
   toplevel="$(git rev-parse --show-toplevel 2>/dev/null)" || toplevel=""

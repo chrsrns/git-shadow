@@ -813,6 +813,20 @@ STATE_EOF
   rm -rf "$outside"
 }
 
+@test "doctor warns inert when .husky is a symlink escaping the toplevel" {
+  outside="$(mktemp -d)"
+  rm -rf .husky 2>/dev/null || true
+  ln -s "$outside" .husky
+  git config core.hooksPath ".husky/_"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"inert"* ]]
+
+  rm -f .husky
+  rm -rf "$outside"
+}
+
 @test "doctor warns inert hooks when out-of-repo hooksPath lacks a chaining dispatcher" {
   outside="$(mktemp -d)"
   git config core.hooksPath "$outside"

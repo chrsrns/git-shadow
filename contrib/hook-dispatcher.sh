@@ -23,10 +23,27 @@ repo_hook="$common_dir/hooks/$hook_name"
 
 # Recursion guard: if the repository hook resolves to this dispatcher
 # itself (for example a symlink or a copy installed into the repo hooks
-# dir), do nothing rather than exec-ing ourselves forever.
+# dir), do nothing rather than exec-ing ourselves forever. Canonicalize
+# through a portable ladder: realpath, readlink -f (GNU), then a
+# cd -P/pwd -P physical resolution of the parent directory plus the
+# basename (POSIX-only fallback; readlink -f does not exist on macOS).
+canon_path() {
+  p=$1
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$p" 2>/dev/null && return 0
+  fi
+  if readlink -f "$p" >/dev/null 2>&1; then
+    readlink -f "$p" 2>/dev/null && return 0
+  fi
+  dir=$(dirname "$p")
+  base=$(basename "$p")
+  cdir=$(cd -P "$dir" 2>/dev/null && pwd -P) || { printf '%s\n' "$p"; return 0; }
+  printf '%s/%s\n' "$cdir" "$base"
+}
+
 if [ -e "$repo_hook" ]; then
-  self=$(readlink -f "$0" 2>/dev/null || echo "$0")
-  target=$(readlink -f "$repo_hook" 2>/dev/null || echo "$repo_hook")
+  self=$(canon_path "$0")
+  target=$(canon_path "$repo_hook")
   [ "$self" = "$target" ] && exit 0
 fi
 

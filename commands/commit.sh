@@ -294,10 +294,17 @@ done
 # Public commit, if the public index now differs from HEAD.
 PUBLIC_SHA=""
 if index_dirty; then
-  PUBLIC_SHA="$(env GIT_SHADOW=1 git commit -m "$PUBLIC_MESSAGE" | awk '/\[/{print $2; exit}' | tr -d '])')" || true
-  if [[ -z "$PUBLIC_SHA" ]]; then
-    PUBLIC_SHA="$(git rev-parse HEAD)"
+  # The public commit must propagate failure: a rejecting hook (commit-msg,
+  # pre-commit content scanners) aborts the command with stderr surfaced.
+  # Falling back to rev-parse HEAD here would report a phantom public SHA
+  # for a commit that never happened.
+  local_commit_output=""
+  if ! local_commit_output="$(env GIT_SHADOW=1 git commit -m "$PUBLIC_MESSAGE" 2>&1)"; then
+    printf '%s\n' "$local_commit_output" >&2
+    ui_error "Public commit rejected; nothing committed."
+    exit 1
   fi
+  PUBLIC_SHA="$(printf '%s\n' "$local_commit_output" | awk '/\[/{print $2; exit}' | tr -d '])')"
   ui_git "Public commit: $PUBLIC_SHA"
 else
   ui_info "No public changes to commit."

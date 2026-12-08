@@ -8,6 +8,7 @@ setup() {
   export XDG_CONFIG_HOME="$XDG_DIR"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   echo "initial" > file.txt
@@ -298,4 +299,30 @@ teardown() {
 
   # Binary is public-only: the public commit is HEAD (no [MEMORY] on top).
   git show "HEAD:sub/blob.bin" | cmp - sub/blob.bin
+}
+
+@test "commit: a rejecting commit-msg hook aborts without phantom SHA or sidecar" {
+  git shadow feature start my-feature
+  mkdir -p .git/hooks
+  printf '#!/bin/sh\necho "hook rejected the message" >&2\nexit 1\n' > .git/hooks/commit-msg
+  chmod +x .git/hooks/commit-msg
+
+  printf 'public before\n/// local note\npublic after\n' > file.txt
+  git add file.txt
+
+  before="$(git rev-parse HEAD)"
+  run git shadow commit -m "add note"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"hook rejected the message"* ]]
+
+  # HEAD unchanged: no phantom public commit reported or created.
+  after="$(git rev-parse HEAD)"
+  [ "$before" = "$after" ]
+  # No phantom public SHA is reported as committed.
+  [[ "$output" != *"Public commit:"* ]]
+
+  # No memory sidecar commit embeds the pre-commit HEAD as if it were
+  # the public commit.
+  ! git log --format='%s' | grep -q "local comments for ${before:0:7}"
+  rm -f .git/hooks/commit-msg
 }

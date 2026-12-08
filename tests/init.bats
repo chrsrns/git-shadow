@@ -5,6 +5,7 @@ setup() {
   BARE_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
 
@@ -165,6 +166,7 @@ PY
   U_DIR="$(mktemp -d)"
   cd "$U_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -402,4 +404,22 @@ PY
 
   run git shadow local status
   [[ "$output" == *" M AGENTS.local.md [patch]"* ]]
+}
+
+
+@test "init completes past the clean gate with in-repo honored hooksPath hook files dirty" {
+  git config core.hooksPath ".githooks"
+  run git shadow init </dev/null
+  [ "$status" -eq 0 ]
+  # Hook files landed in the working tree as untracked content.
+  [ -f ".githooks/pre-commit" ]
+  [ -f ".githooks/pre-push" ]
+}
+
+@test "clean gate still aborts on other untracked dirt with honored hooksPath" {
+  git config core.hooksPath ".githooks"
+  git shadow init </dev/null >/dev/null 2>&1 || true
+  echo "dirty" > dirty-file.txt
+  run git shadow base sync
+  [ "$status" -ne 0 ]
 }

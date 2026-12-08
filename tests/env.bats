@@ -67,6 +67,7 @@ EOF
 }
 @test "load_env anchors project config to the worktree toplevel from a subdirectory" {
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   printf 'LOCAL_SUFFIX="@toplevel"\n' > "$PWD/.git-shadow.env"
   mkdir -p sub/deeper
   cd sub/deeper
@@ -78,6 +79,7 @@ EOF
 
 @test "load_env does not read a subdirectory .git-shadow.env" {
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   mkdir -p sub
   printf 'LOCAL_SUFFIX="@subdir"\n' > "sub/.git-shadow.env"
   cd sub
@@ -85,4 +87,21 @@ EOF
   unset LOCAL_SUFFIX
   load_env
   [ "$LOCAL_SUFFIX" = "@local" ]
+}
+
+
+@test "load_env warns on a non-printable-ASCII SHADOW_COMMIT_PREFIX" {
+  printf 'SHADOW_COMMIT_PREFIX="[M\xc3\xa9M]"
+' > "$PWD/.git-shadow.env"
+  source "$TOOLKIT_ROOT/lib/env.sh"
+  run load_env
+  [[ "$output" == *"SHADOW_COMMIT_PREFIX"* ]]
+}
+
+@test "load_env stays silent on an ASCII SHADOW_COMMIT_PREFIX" {
+  printf 'SHADOW_COMMIT_PREFIX="[LOCAL]"
+' > "$PWD/.git-shadow.env"
+  source "$TOOLKIT_ROOT/lib/env.sh"
+  run load_env
+  [[ "$output" != *"SHADOW_COMMIT_PREFIX"* ]]
 }

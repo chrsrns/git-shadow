@@ -7,6 +7,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/develop
@@ -90,6 +91,7 @@ teardown() {
   git remote add origin "$ORIGIN_DIR"
   GIT_SHADOW=1 git push -q origin feature-foo
   git clone -q "$ORIGIN_DIR" "$REMOTE_WORK/repo"
+  git -C "$REMOTE_WORK/repo" config core.hooksPath "$(git -C "$REMOTE_WORK/repo" rev-parse --path-format=absolute --git-common-dir)/hooks"
   RW="$REMOTE_WORK/repo"
   git -C "$RW" checkout -q feature-foo
   echo "v2" > "$RW/app.ts"

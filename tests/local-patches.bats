@@ -6,6 +6,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -545,4 +546,26 @@ teardown() {
   [[ "$output" == *"cannot reapply patch for 'file.txt' (orphan)"* ]]
   [ "$(cat file.txt)" = $'a\nB\nc' ]
   [ -f .git-shadow/patches/file.txt.patch ]
+}
+
+@test "local rm subject is ASCII when the patch path carries non-ASCII" {
+  git shadow feature start my-feature
+  local npath
+  npath=$(printf 'caf\xc3\xa9.txt')
+  echo "base" > "$npath"
+  git add "$npath"
+  GIT_SHADOW=1 git commit -qm "add base file" 2>/dev/null || git commit -qm "add base file"
+  echo "local edit" >> "$npath"
+  git shadow local add "$npath"
+
+  run git shadow local rm "$npath"
+  [ "$status" -eq 0 ]
+
+  local subject
+  subject="$(git log -1 --format='%s')"
+  if printf '%s' "$subject" | grep -qP '[^\x20-\x7E]'; then
+    echo "rm subject carries non-ASCII bytes: $subject" >&2
+    return 1
+  fi
+  [[ "$subject" == "[MEMORY] remove local patch for caf.txt"* ]]
 }

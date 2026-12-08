@@ -4,6 +4,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -924,6 +925,7 @@ _ff_origin_rewritten_merge() {
 
   REMOTE_WORK="$(mktemp -d)"
   git clone -q "$ORIGIN_DIR" "$REMOTE_WORK"
+  git -C "$REMOTE_WORK" config core.hooksPath "$(git -C "$REMOTE_WORK" rev-parse --path-format=absolute --git-common-dir)/hooks"
   (
     cd "$REMOTE_WORK"
     git config user.name "Test User"
@@ -1229,6 +1231,7 @@ SH
   # record is the common git dir, not the checkout root.
   rm -rf .git
   git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -1250,6 +1253,7 @@ SH
 @test "named feature finish from a --separate-git-dir main checkout passes base exclusivity" {
   rm -rf .git
   git init -q --separate-git-dir "$TEST_DIR-gitdir" "$TEST_DIR"
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -1388,4 +1392,81 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"backlog"* || "$output" == *"publishable"* ]]
   git rev-parse --verify "feature-2@local" >/dev/null
+}
+
+@test "feature finish normalizes a non-ASCII replayed memory subject and informs" {
+  echo "note" > notes.md
+  git add notes.md
+  bad_subject=$(printf '[MEMORY] caf\xc3\xa9 reasoning')
+  git commit -qm "$bad_subject"
+  local mem_sha
+  mem_sha="$(git rev-parse HEAD)"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$mem_sha"* ]]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log --format='%H %s' main@local | grep 'reasoning' | head -1 | cut -d' ' -f2-)"
+  [ "$replayed" = "[MEMORY] caf reasoning" ]
+
+  # Provenance trailers survive normalization intact.
+  local replayed_body
+  replayed_body="$(git log --format='%b' main@local | grep 'git-shadow-source-memory' | head -1)"
+  [[ "$replayed_body" == *"git-shadow-source-memory: $mem_sha"* ]]
+}
+
+@test "feature finish replays an ASCII memory subject byte-identical and silent" {
+  echo "note" > notes.md
+  git add notes.md
+  git commit -qm "[MEMORY] plain ascii reasoning"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"normalized"* ]]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log --format='%s' main@local | grep 'reasoning' | head -1)"
+  [ "$replayed" = "[MEMORY] plain ascii reasoning" ]
+}
+
+@test "feature finish replays a newline-carrying memory subject single-line" {
+  echo "note" > notes.md
+  git add notes.md
+  # Commit with a multiline -m creates a single-line subject plus body;
+  # a true newline in the subject is only possible via commit-tree, so
+  # simulate the legacy shape directly.
+  local tree parent blob_commit
+  tree="$(git write-tree)"
+  parent="$(git rev-parse HEAD)"
+  blob_commit="$(printf '[MEMORY] subject-line-one\nline-two-inject\n\nbody' | git commit-tree "$tree" -p "$parent")"
+  git reset -q --hard "$blob_commit"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  git checkout -q main@local
+  local replayed
+  replayed="$(git log --format='%s' main@local | grep 'subject-line-one' | head -1)"
+  [ "$replayed" = "[MEMORY] subject-line-one line-two-inject" ]
+}
+
+@test "feature finish --mark-applied normalizes a non-ASCII copied subject and informs" {
+  git checkout -q "test-feature@local"
+  echo "local note" > notes.md
+  git add notes.md
+  local bad_subject
+  bad_subject=$(printf '[MEMORY] caf\xc3\xa9 note')
+  git commit -qm "$bad_subject"
+  sha="$(git rev-parse HEAD)"
+
+  run git shadow feature finish --mark-applied "$sha"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ormalized"* ]]
+
+  local copied
+  copied="$(git log -1 --format='%s' main@local)"
+  [ "$copied" = "[MEMORY] caf note" ]
 }

@@ -7,6 +7,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -66,7 +67,7 @@ teardown() {
 }
 
 @test "detect_hook_file inside a worktree resolves the shared hooks dir" {
-  run bash -c "cd '$TEST_DIR/wt' && git rev-parse --git-path hooks/pre-commit"
+  run bash -c "source '$TOOLKIT_ROOT/lib/common.sh' && cd '$TEST_DIR/wt' && detect_hook_file pre-commit"
   [ "$status" -eq 0 ]
   [ "$output" = "$TEST_DIR/.git/hooks/pre-commit" ]
 }

@@ -16,6 +16,7 @@ setup() {
   export PATH="$TOOLKIT_ROOT/bin:$PATH"
 
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Migration Test"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/master

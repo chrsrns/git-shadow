@@ -4,6 +4,7 @@ setup() {
   TEST_DIR="$(mktemp -d)"
   cd "$TEST_DIR"
   git init -q
+  git config core.hooksPath "$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   git config user.name "Test User"
   git config user.email "test@example.com"
   git symbolic-ref HEAD refs/heads/main
@@ -781,4 +782,79 @@ STATE_EOF
   [[ "$output" == *"unlock"* ]]
   [[ "$output" == *"wt-stale"* ]]
   git worktree list --porcelain | grep -q "wt-stale"
+}
+
+# ---------------------------------------------------------------------------
+# hooksPath warnings (V341/V345)
+# ---------------------------------------------------------------------------
+
+@test "doctor warns on git-shadow blocks in an out-of-repo hooksPath file" {
+  outside="$(mktemp -d)"
+  cp .git/hooks/pre-commit "$outside/pre-commit"
+  chmod +x "$outside/pre-commit"
+  git config core.hooksPath "$outside"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"out-of-repo"* || "$output" == *"shared"* || "$output" == *"global"* ]]
+  [[ "$output" == *"pre-commit"* ]]
+  rm -rf "$outside"
+}
+
+@test "doctor warns when the hooksPath file carries only the other hook block" {
+  outside="$(mktemp -d)"
+  cp .git/hooks/pre-push "$outside/pre-commit"
+  chmod +x "$outside/pre-commit"
+  git config core.hooksPath "$outside"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git-shadow hook block"* ]]
+  rm -rf "$outside"
+}
+
+@test "doctor warns inert when .husky is a symlink escaping the toplevel" {
+  outside="$(mktemp -d)"
+  rm -rf .husky 2>/dev/null || true
+  ln -s "$outside" .husky
+  git config core.hooksPath ".husky/_"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"inert"* ]]
+
+  rm -f .husky
+  rm -rf "$outside"
+}
+
+@test "doctor warns inert hooks when out-of-repo hooksPath lacks a chaining dispatcher" {
+  outside="$(mktemp -d)"
+  git config core.hooksPath "$outside"
+
+  run git shadow doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"inert"* ]]
+  [[ "$output" == *"hook-dispatcher"* ]]
+  rm -rf "$outside"
+}
+
+@test "doctor warns nothing when hooksPath equals the fallback hooks dir" {
+  abs_fallback="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+  git config core.hooksPath "$abs_fallback"
+
+  run git shadow doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"inert"* ]]
+}
+
+@test "doctor warns nothing when a chaining dispatcher carries the hook" {
+  outside="$(mktemp -d)"
+  cp "$TOOLKIT_ROOT/contrib/hook-dispatcher.sh" "$outside/pre-commit"
+  cp "$TOOLKIT_ROOT/contrib/hook-dispatcher.sh" "$outside/pre-push"
+  chmod +x "$outside/pre-commit" "$outside/pre-push"
+  git config core.hooksPath "$outside"
+
+  run git shadow doctor
+  [[ "$output" != *"inert"* ]]
+  rm -rf "$outside"
 }

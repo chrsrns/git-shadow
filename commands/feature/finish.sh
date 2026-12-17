@@ -518,7 +518,7 @@ finish_collect_applied() {
     done < <(git log -1 --format='%b' "$mem_sha")
 
     [[ -n "$memory_value" ]] && APPLIED_MEMORY_SHAS+=("$memory_value")
-    if [[ -n "$pid_value" && "$pid_line" -gt "$memory_line" ]]; then
+    if [[ -n "$pid_value" && "$memory_line" -gt 0 && "$pid_line" -gt "$memory_line" ]]; then
       APPLIED_MEMORY_PIDS+=("$pid_value")
     fi
 

@@ -1819,6 +1819,39 @@ _ff_forge_memory_on_branch() {
   rm -f "$candidate_msg" "$candidate_body" "$base_msg"
 }
 
+@test "feature finish does not trust a lone pid-shaped line without memory provenance" {
+  local candidate_msg candidate_body candidate_sha candidate_pid base_msg replay
+
+  candidate_msg="$(mktemp)"
+  candidate_body="$(mktemp)"
+  printf '[MEMORY] lone pid candidate\n\n' > "$candidate_msg"
+  printf 'candidate body\n' > "$candidate_body"
+  cat "$candidate_body" >> "$candidate_msg"
+  echo 'lone pid candidate content' > lone-pid-candidate.txt
+  git add lone-pid-candidate.txt
+  git commit -q --cleanup=verbatim -F "$candidate_msg"
+  candidate_sha="$(git rev-parse HEAD)"
+  candidate_pid="$(_ff_patch_id "$candidate_sha")"
+  [ -n "$candidate_pid" ]
+
+  git checkout -q main@local
+  base_msg="$(mktemp)"
+  printf '[MEMORY] lone pid assertion\n\n' > "$base_msg"
+  printf 'git-shadow-source-pid: %s\n' "$candidate_pid" >> "$base_msg"
+  git commit -q --allow-empty --cleanup=verbatim -F "$base_msg"
+
+  git checkout -q test-feature@local
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [ -f lone-pid-candidate.txt ]
+
+  replay="$(_ff_find_replay "$candidate_sha")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] lone pid candidate' "$candidate_body" "$candidate_sha"
+
+  rm -f "$candidate_msg" "$candidate_body" "$base_msg"
+}
+
 @test "feature finish runs hooks for ASCII memory bodies" {
   local hooks_dir msg sha replay body
   echo 'ascii hook note' > memory-hook.txt

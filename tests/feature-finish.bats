@@ -449,11 +449,14 @@ EOF
 
 # --- --mark-applied tests (T44) ------------------------------------------------
 
-@test "feature finish --mark-applied creates provenance-only commit" {
+@test "feature finish --mark-applied creates provenance-only fresh-authorship commit" {
   git checkout -q "test-feature@local"
   echo "local note" > notes.md
   git add notes.md
-  git commit -qm "[MEMORY] local note"
+  GIT_AUTHOR_NAME='Original Memory Author' \
+  GIT_AUTHOR_EMAIL='memory-author@example.com' \
+  GIT_AUTHOR_DATE='@1234567890 +0530' \
+    git commit -qm "[MEMORY] local note" -m "original body must not copy"
   sha="$(git rev-parse HEAD)"
 
   run git shadow feature finish --mark-applied "$sha"
@@ -462,6 +465,13 @@ EOF
   body="$(git log -1 --format='%b' main@local)"
   [[ "$body" == *"git-shadow-source-memory: $sha"* ]]
   [[ "$body" == *"git-shadow-source-pid:"* ]]
+  [[ "$body" != *"original body must not copy"* ]]
+
+  # The provenance assertion is fresh authorship, not a replay.
+  [ "$(git log -1 --format='%an' main@local)" = "Test User" ]
+  [ "$(git log -1 --format='%ae' main@local)" = "test@example.com" ]
+  [ "$(git log -1 --format='%at' main@local)" != "1234567890" ]
+  [ "$(git log -1 --format='%cn' main@local)" = "Test User" ]
 
   # The commit is empty: no tree changes relative to its parent.
   diff="$(git diff-tree --no-commit-id -r main@local | wc -l)"
@@ -1411,9 +1421,10 @@ SH
   replayed="$(git log --format='%H %s' main@local | grep 'reasoning' | head -1 | cut -d' ' -f2-)"
   [ "$replayed" = "[MEMORY] caf reasoning" ]
 
-  # Provenance trailers survive normalization intact.
-  local replayed_body
-  replayed_body="$(git log --format='%b' main@local | grep 'git-shadow-source-memory' | head -1)"
+  # Provenance trailers survive normalization intact; terminal matching wins.
+  local replayed_sha replayed_body
+  replayed_sha="$(git log --format='%H %s' main@local | awk '/reasoning/ {print $1; exit}')"
+  replayed_body="$(git log -1 --format='%b' "$replayed_sha" | grep 'git-shadow-source-memory' | tail -1)"
   [[ "$replayed_body" == *"git-shadow-source-memory: $mem_sha"* ]]
 }
 
@@ -1469,4 +1480,503 @@ SH
   local copied
   copied="$(git log -1 --format='%s' main@local)"
   [ "$copied" = "[MEMORY] caf note" ]
+}
+
+# --- Memory replay fidelity regression fixtures ------------------------------
+
+_ff_patch_id() {
+  local sha="$1" diff patchid
+  diff="$(git show --format=email --no-color "$sha" 2>/dev/null)" || return 1
+  patchid="$(printf '%s\n' "$diff" | git patch-id --stable 2>/dev/null)" || return 1
+  printf '%s\n' "$patchid" | awk '{print $1}'
+}
+
+# Extract the commit message after the raw object header terminator. The
+# separator line itself is removed; output keeps the remaining bytes as lines.
+_ff_message_file() {
+  local sha="$1" out="$2" raw="${2}.raw"
+  git cat-file commit "$sha" > "$raw"
+  sed -n '/^$/,$p' "$raw" | tail -n +2 > "$out"
+  rm -f "$raw"
+}
+
+_ff_author_line_file() {
+  local sha="$1" out="$2"
+  git cat-file commit "$sha" | sed -n '/^author /p' > "$out"
+}
+
+_ff_encoding_value() {
+  git cat-file commit "$1" | sed -n 's/^encoding //p' | head -n 1
+}
+
+_ff_find_replay() {
+  local source_sha="$1" commit trailer
+  while IFS= read -r commit; do
+    trailer="$(git log -1 --format='%b' "$commit" 2>/dev/null | grep '^git-shadow-source-memory:' | tail -n 1 || true)"
+    if [[ "$trailer" == "git-shadow-source-memory: $source_sha" ]]; then
+      printf '%s\n' "$commit"
+      return 0
+    fi
+  done < <(git log --format='%H' main@local)
+  return 1
+}
+
+_ff_append_expected_trailers() {
+  local out="$1" source_sha="$2" pid
+  printf 'git-shadow-source-memory: %s\n' "$source_sha" >> "$out"
+  pid="$(_ff_patch_id "$source_sha")"
+  if [[ -n "$pid" ]]; then
+    printf 'git-shadow-source-pid: %s\n' "$pid" >> "$out"
+  fi
+}
+
+# Build the exact replay message expected for a normalized subject plus a
+# byte-file body. A missing trailing LF gains exactly one delimiter LF.
+_ff_expected_replay_message() {
+  local out="$1" subject="$2" body_file="$3" source_sha="$4" last_hex
+  printf '%s\n\n' "$subject" > "$out"
+  if [[ -n "$body_file" && -s "$body_file" ]]; then
+    cat "$body_file" >> "$out"
+    last_hex="$(tail -c 1 "$body_file" | od -An -tx1 | tr -d ' \n')"
+    [[ "$last_hex" != "0a" ]] && printf '\n' >> "$out"
+  fi
+  _ff_append_expected_trailers "$out" "$source_sha"
+}
+
+_ff_assert_replay_message() {
+  local replay_sha="$1" subject="$2" body_file="$3" source_sha="$4"
+  local actual expected
+  actual="$(mktemp)"
+  expected="$(mktemp)"
+  _ff_message_file "$replay_sha" "$actual"
+  _ff_expected_replay_message "$expected" "$subject" "$body_file" "$source_sha"
+  cmp "$expected" "$actual"
+  local rc=$?
+  if [[ $rc -ne 0 ]]; then
+    printf '%s\n' '--- expected bytes ---' >&2
+    od -An -tx1 -c "$expected" | head -30 >&2
+    printf '%s\n' '--- actual bytes ---' >&2
+    od -An -tx1 -c "$actual" | head -30 >&2
+  fi
+  rm -f "$expected" "$actual"
+  return "$rc"
+}
+
+# Forge a commit object without git's commit-message validation/encoding
+# normalization. The caller stages any desired tree change first.
+_ff_forge_commit_object() {
+  local parent="$1" msg_file="$2" encoding="$3" author_line="$4"
+  local tree raw sha
+  tree="$(git write-tree)"
+  raw="$(mktemp)"
+  printf 'tree %s\n' "$tree" > "$raw"
+  printf 'parent %s\n' "$parent" >> "$raw"
+  printf 'author %s\n' "$author_line" >> "$raw"
+  printf 'committer Test User <test@example.com> 1700000000 +0000\n' >> "$raw"
+  [[ -n "$encoding" ]] && printf 'encoding %s\n' "$encoding" >> "$raw"
+  printf '\n' >> "$raw"
+  cat "$msg_file" >> "$raw"
+  sha="$(git hash-object -t commit -w --literally --stdin < "$raw")"
+  rm -f "$raw"
+  printf '%s\n' "$sha"
+}
+
+_ff_forge_memory_on_branch() {
+  local tag="$1" msg_file="$2" encoding="${3:-}" author_line="${4:-Test User <test@example.com> 1700000000 +0000}"
+  local parent sha
+  printf 'note %s\n' "$tag" > "forge-$tag.txt"
+  git add "forge-$tag.txt"
+  parent="$(git rev-parse HEAD)"
+  sha="$(_ff_forge_commit_object "$parent" "$msg_file" "$encoding" "$author_line")"
+  git reset -q --hard "$sha"
+  printf '%s\n' "$sha"
+}
+
+@test "feature finish replays memory body bytes and author metadata exactly" {
+  local body1 msg1 sha1 body2 msg2 sha2 sha3 replay actual_author expected_author
+
+  body1="$(mktemp)"
+  msg1="$(mktemp)"
+  printf 'line one  \nline two\t ' > "$body1"
+  printf '[MEMORY] exact replay body\n\n' > "$msg1"
+  cat "$body1" >> "$msg1"
+  echo 'exact body note' > memory-exact.txt
+  git add memory-exact.txt
+  GIT_AUTHOR_NAME='Original Author' \
+  GIT_AUTHOR_EMAIL='orig@example.com' \
+  GIT_AUTHOR_DATE='@1234567890 +0530' \
+    git commit -q --cleanup=verbatim -F "$msg1"
+  sha1="$(git rev-parse HEAD)"
+
+  body2="$(mktemp)"
+  msg2="$(mktemp)"
+  printf 'tail bytes\n\n\n' > "$body2"
+  printf '[MEMORY] multiple trailing newlines\n\n' > "$msg2"
+  cat "$body2" >> "$msg2"
+  echo 'newline note' > memory-newlines.txt
+  git add memory-newlines.txt
+  git commit -q --cleanup=verbatim -F "$msg2"
+  sha2="$(git rev-parse HEAD)"
+
+  echo 'subject only note' > memory-subject-only.txt
+  git add memory-subject-only.txt
+  git commit -qm '[MEMORY] subject only'
+  sha3="$(git rev-parse HEAD)"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha1")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] exact replay body' "$body1" "$sha1"
+
+  actual_author="$(mktemp)"
+  expected_author="$(mktemp)"
+  _ff_author_line_file "$replay" "$actual_author"
+  printf 'author Original Author <orig@example.com> 1234567890 +0530\n' > "$expected_author"
+  cmp "$expected_author" "$actual_author"
+  [ "$(git log -1 --format='%cn' "$replay")" = 'Test User' ]
+  [ "$(git log -1 --format='%ce' "$replay")" = 'test@example.com' ]
+  [ "$(git log -1 --format='%ct' "$replay")" != '1234567890' ]
+  rm -f "$actual_author" "$expected_author"
+
+  replay="$(_ff_find_replay "$sha2")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] multiple trailing newlines' "$body2" "$sha2"
+
+  replay="$(_ff_find_replay "$sha3")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] subject only' '' "$sha3"
+
+  rm -f "$body1" "$msg1" "$body2" "$msg2"
+}
+
+@test "feature finish splits memory body at git paragraph boundary" {
+  local msg sha replay body
+  msg="$(mktemp)"
+  printf '\n \t\n[MEMORY] split one\nsplit two\n \t\n\nbody first\nbody second\n' > "$msg"
+  sha="$(_ff_forge_memory_on_branch split "$msg")"
+
+  body="$(mktemp)"
+  printf '\nbody first\nbody second\n' > "$body"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] split one split two' "$body" "$sha"
+  rm -f "$msg" "$body"
+}
+
+@test "feature finish propagates source encoding for high-bit memory replay" {
+  local body msg sha replay actual_author expected_author
+  body="$(mktemp)"
+  msg="$(mktemp)"
+  printf 'caf\351 body bytes\n' > "$body"
+  printf '[MEMORY] encoded replay\n\n' > "$msg"
+  cat "$body" >> "$msg"
+
+  git config i18n.commitEncoding ISO-8859-1
+  echo 'encoded note' > memory-encoded.txt
+  git add memory-encoded.txt
+  GIT_AUTHOR_NAME="$(printf 'Ren\351e Source')" \
+  GIT_AUTHOR_EMAIL='rene@example.com' \
+  GIT_AUTHOR_DATE='@1500000001 +0100' \
+    git commit -q --cleanup=verbatim -F "$msg"
+  sha="$(git rev-parse HEAD)"
+  git config --unset i18n.commitEncoding
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  _ff_assert_replay_message "$replay" '[MEMORY] encoded replay' "$body" "$sha"
+
+  actual_author="$(mktemp)"
+  expected_author="$(mktemp)"
+  _ff_author_line_file "$replay" "$actual_author"
+  printf 'author Ren\351e Source <rene@example.com> 1500000001 +0100\n' > "$expected_author"
+  cmp "$expected_author" "$actual_author"
+  rm -f "$body" "$msg" "$actual_author" "$expected_author"
+}
+
+@test "feature finish selects byte transport encoding for undeclared memory bytes" {
+  local msg body sha_invalid sha_valid sha_nonchar sha_alias replay author_line
+
+  msg="$(mktemp)"
+  printf '[MEMORY] undeclared invalid bytes\n\nraw \351 body\n' > "$msg"
+  author_line="$(printf 'Bad\351 Author <bad@example.com> 1600000001 +0000')"
+  sha_invalid="$(_ff_forge_memory_on_branch undeclared-invalid "$msg" '' "$author_line")"
+
+  printf '[MEMORY] undeclared valid utf8\n\nvalid \303\244 body\n' > "$msg"
+  sha_valid="$(_ff_forge_memory_on_branch undeclared-valid "$msg")"
+
+  printf '[MEMORY] utf8 noncharacter\n\nnoncharacter \357\277\276 body\n' > "$msg"
+  sha_nonchar="$(_ff_forge_memory_on_branch undeclared-nonchar "$msg")"
+
+  printf '[MEMORY] utf8 alias invalid\n\nalias \351 body\n' > "$msg"
+  sha_alias="$(_ff_forge_memory_on_branch undeclared-alias "$msg" utf8)"
+
+  # Repository policy must not control replay byte transport.
+  git config i18n.commitEncoding ISO-8859-1
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha_invalid")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  body="$(mktemp)"
+  printf 'raw \351 body\n' > "$body"
+  _ff_assert_replay_message "$replay" '[MEMORY] undeclared invalid bytes' "$body" "$sha_invalid"
+
+  replay="$(_ff_find_replay "$sha_valid")"
+  [ -n "$replay" ]
+  [ -z "$(_ff_encoding_value "$replay")" ]
+  printf 'valid \303\244 body\n' > "$body"
+  _ff_assert_replay_message "$replay" '[MEMORY] undeclared valid utf8' "$body" "$sha_valid"
+
+  replay="$(_ff_find_replay "$sha_nonchar")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  printf 'noncharacter \357\277\276 body\n' > "$body"
+  _ff_assert_replay_message "$replay" '[MEMORY] utf8 noncharacter' "$body" "$sha_nonchar"
+
+  replay="$(_ff_find_replay "$sha_alias")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  printf 'alias \351 body\n' > "$body"
+  _ff_assert_replay_message "$replay" '[MEMORY] utf8 alias invalid' "$body" "$sha_alias"
+
+  rm -f "$msg" "$body"
+}
+
+@test "feature finish includes normalized subject in encoding selection" {
+  local xdg msg sha replay body
+  xdg="$(mktemp -d)"
+  mkdir -p "$xdg/git-shadow"
+  printf 'SHADOW_COMMIT_PREFIX="[MEM\351]"\n' > "$xdg/git-shadow/config.env"
+  export XDG_CONFIG_HOME="$xdg"
+
+  msg="$(mktemp)"
+  printf '[MEM\351] transport subject\n\nascii body\n' > "$msg"
+  sha="$(_ff_forge_memory_on_branch prefix-transport "$msg")"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  body="$(mktemp)"
+  printf 'ascii body\n' > "$body"
+  local subject
+  subject="$(printf '[MEM\351] transport subject')"
+  _ff_assert_replay_message "$replay" "$subject" "$body" "$sha"
+  rm -rf "$xdg"
+  rm -f "$msg" "$body"
+}
+
+@test "feature finish preserves inherited provenance lines without trusting them" {
+  local candidate_msg candidate_body candidate_sha candidate_pid base_msg base_parent base_sha replay
+
+  candidate_msg="$(mktemp)"
+  candidate_body="$(mktemp)"
+  printf '[MEMORY] candidate inherited provenance\n\n' > "$candidate_msg"
+  printf 'candidate body before shaped lines\n' > "$candidate_body"
+  printf 'git-shadow-source-memory: 1111111111111111111111111111111111111111\n' >> "$candidate_body"
+  printf 'git-shadow-source-pid: abcdefabcdefabcdefabcdefabcdefabcdefabcd\n' >> "$candidate_body"
+  cat "$candidate_body" >> "$candidate_msg"
+  echo 'candidate content' > candidate-note.txt
+  git add candidate-note.txt
+  git commit -q --cleanup=verbatim -F "$candidate_msg"
+  candidate_sha="$(git rev-parse HEAD)"
+  candidate_pid="$(_ff_patch_id "$candidate_sha")"
+  [ -n "$candidate_pid" ]
+
+  git checkout -q main@local
+  base_parent="$(git rev-parse HEAD)"
+  base_msg="$(mktemp)"
+  printf '[MEMORY] base provenance shape\n\n' > "$base_msg"
+  printf 'git-shadow-source-memory: %s\n' "$candidate_sha" >> "$base_msg"
+  printf 'git-shadow-source-pid: %s\n' "$candidate_pid" >> "$base_msg"
+  printf 'git-shadow-source-memory: %s\n' "$base_parent" >> "$base_msg"
+  git commit -q --allow-empty --cleanup=verbatim -F "$base_msg"
+  base_sha="$(git rev-parse HEAD)"
+
+  git checkout -q test-feature@local
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [ -f candidate-note.txt ]
+
+  replay="$(_ff_find_replay "$candidate_sha")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] candidate inherited provenance' "$candidate_body" "$candidate_sha"
+
+  rm -f "$candidate_msg" "$candidate_body" "$base_msg"
+}
+
+@test "feature finish runs hooks for ASCII memory bodies" {
+  local hooks_dir msg sha replay body
+  echo 'ascii hook note' > memory-hook.txt
+  git add memory-hook.txt
+  msg="$(mktemp)"
+  body="$(mktemp)"
+  printf 'ascii replay body\n' > "$body"
+  printf '[MEMORY] hook visible\n\n' > "$msg"
+  cat "$body" >> "$msg"
+  git commit -q --cleanup=verbatim -F "$msg"
+  sha="$(git rev-parse HEAD)"
+
+  hooks_dir="$(git rev-parse --git-common-dir)/hooks"
+  cat > "$hooks_dir/commit-msg" <<EOF_HOOK
+#!/bin/sh
+if grep -q 'ascii replay body' "\$1"; then
+  printf 'ran\n' > "$TEST_DIR/ascii-hook-ran"
+fi
+exit 0
+EOF_HOOK
+  chmod +x "$hooks_dir/commit-msg"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [ -f "$TEST_DIR/ascii-hook-ran" ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] hook visible' "$body" "$sha"
+  rm -f "$msg" "$body"
+}
+
+@test "feature finish hook rejection for ASCII memory bodies aborts visibly" {
+  local hooks_dir msg sha
+  echo 'ascii reject note' > memory-hook-reject.txt
+  git add memory-hook-reject.txt
+  msg="$(mktemp)"
+  printf '[MEMORY] hook rejected\n\nreject ascii body\n' > "$msg"
+  git commit -q --cleanup=verbatim -F "$msg"
+  sha="$(git rev-parse HEAD)"
+
+  hooks_dir="$(git rev-parse --git-common-dir)/hooks"
+  cat > "$hooks_dir/commit-msg" <<'EOF_HOOK'
+#!/bin/sh
+if grep -q 'reject ascii body' "$1"; then
+  echo 'fixture rejects ascii replay body' >&2
+  exit 1
+fi
+exit 0
+EOF_HOOK
+  chmod +x "$hooks_dir/commit-msg"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'fixture rejects ascii replay body'* ]]
+  rm -f "$msg"
+}
+
+@test "feature finish bypasses hooks only for non-printable memory bodies" {
+  local hooks_dir msg body sha replay
+  git config i18n.commitEncoding ISO-8859-1
+  echo 'nonprintable hook note' > memory-hook-nonprintable.txt
+  git add memory-hook-nonprintable.txt
+  msg="$(mktemp)"
+  body="$(mktemp)"
+  printf 'nonprintable marker \351 body\n' > "$body"
+  printf '[MEMORY] nonprintable hook bypass\n\n' > "$msg"
+  cat "$body" >> "$msg"
+  git commit -q --cleanup=verbatim -F "$msg"
+  sha="$(git rev-parse HEAD)"
+  git config --unset i18n.commitEncoding
+
+  hooks_dir="$(git rev-parse --git-common-dir)/hooks"
+  cat > "$hooks_dir/commit-msg" <<EOF_HOOK
+#!/bin/sh
+if grep -q 'nonprintable marker' "\$1"; then
+  printf 'ran\n' > "$TEST_DIR/nonprintable-hook-ran"
+fi
+exit 0
+EOF_HOOK
+  chmod +x "$hooks_dir/commit-msg"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -eq 0 ]
+  [ ! -f "$TEST_DIR/nonprintable-hook-ran" ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  [ "$(_ff_encoding_value "$replay")" = 'ISO-8859-1' ]
+  _ff_assert_replay_message "$replay" '[MEMORY] nonprintable hook bypass' "$body" "$sha"
+  rm -f "$msg" "$body"
+}
+
+@test "feature finish refuses NUL memory bodies before mutation" {
+  local msg sha1 sha2 base_before feature_before branch_before
+
+  msg="$(mktemp)"
+  printf '[MEMORY] nul one\n\nbefore\000after\n' > "$msg"
+  sha1="$(_ff_forge_memory_on_branch nul-one "$msg")"
+  printf '[MEMORY] nul two\n\nsecond\000body\n' > "$msg"
+  sha2="$(_ff_forge_memory_on_branch nul-two "$msg")"
+
+  base_before="$(git rev-parse main@local)"
+  feature_before="$(git rev-parse test-feature@local)"
+  branch_before="$(git branch --show-current)"
+
+  run git shadow feature finish --no-pull
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'NUL'* ]]
+  [[ "$output" == *"$sha1"* ]]
+  [[ "$output" == *"$sha2"* ]]
+  [[ "$output" == *'--mark-applied'* ]]
+  [[ "$output" == *'repair'* ]]
+  [ ! -f .git/git-shadow-finish ]
+  [ "$(git rev-parse main@local)" = "$base_before" ]
+  [ "$(git rev-parse test-feature@local)" = "$feature_before" ]
+  [ "$(git branch --show-current)" = "$branch_before" ]
+  rm -f "$msg"
+}
+
+@test "feature finish continue preserves replay fidelity" {
+  local msg body sha replay
+  echo 'continue memory change' > file.txt
+  git add file.txt
+  msg="$(mktemp)"
+  body="$(mktemp)"
+  printf 'continue body bytes  ' > "$body"
+  printf '[MEMORY] continue fidelity\n\n' > "$msg"
+  cat "$body" >> "$msg"
+  GIT_AUTHOR_NAME='Continue Author' \
+  GIT_AUTHOR_EMAIL='continue@example.com' \
+  GIT_AUTHOR_DATE='@1400000000 -0430' \
+    git commit -q --cleanup=verbatim -F "$msg"
+  sha="$(git rev-parse HEAD)"
+
+  git checkout -q main@local
+  echo 'independent base change' > file.txt
+  git add file.txt
+  git commit -qm 'chore: independent memory conflict'
+
+  git checkout -q test-feature@local
+  run git shadow feature finish --no-pull
+  [ "$status" -ne 0 ]
+
+  # Resolve to the public shape so the final checkpoint gate stays clean.
+  echo 'initial' > file.txt
+  git add file.txt
+  run git shadow feature finish --continue
+  [ "$status" -eq 0 ]
+
+  replay="$(_ff_find_replay "$sha")"
+  [ -n "$replay" ]
+  _ff_assert_replay_message "$replay" '[MEMORY] continue fidelity' "$body" "$sha"
+  local actual_author expected_author
+  actual_author="$(mktemp)"
+  expected_author="$(mktemp)"
+  _ff_author_line_file "$replay" "$actual_author"
+  printf 'author Continue Author <continue@example.com> 1400000000 -0430\n' > "$expected_author"
+  cmp "$expected_author" "$actual_author"
+  rm -f "$actual_author" "$expected_author" "$msg" "$body"
 }

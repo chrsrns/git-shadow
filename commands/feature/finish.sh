@@ -294,33 +294,244 @@ finish_cleanup_feature() {
   fi
 }
 
+# Extract the raw message body of a commit object into files. The body split
+# follows git's paragraph oracle: leading whitespace-only lines are skipped,
+# the subject ends at the first empty or whitespace-only line, and the body
+# starts at the first byte after that terminating line.
+finish_memory_body_file() {
+  local sha="$1" raw_file="$2" body_file="$3"
+  local body_start
+
+  if ! git cat-file commit "$sha" > "$raw_file"; then
+    ui_error "Cannot read commit object $sha."
+    return 1
+  fi
+
+  body_start="$(LC_ALL=C awk '
+    BEGIN { inmsg=0; state=0; pos=1 }
+    {
+      len=length($0)+1
+      if (!inmsg) {
+        if ($0 == "") { inmsg=1; pos += len; next }
+        pos += len; next
+      }
+      if (state == 0) {
+        if ($0 ~ /^[ \t\r\v\f]*$/) { pos += len; next }
+        state=1
+      }
+      if (state == 1 && $0 ~ /^[ \t\r\v\f]*$/) {
+        print pos+len
+        exit
+      }
+      pos += len
+    }
+  ' "$raw_file")"
+
+  if [[ -n "$body_start" ]]; then
+    tail -c "+$body_start" "$raw_file" > "$body_file"
+  else
+    : > "$body_file"
+  fi
+}
+
+# Print author name, email, timestamp, and zone on four lines using byte
+# semantics. Returns 1 when the raw author header is too malformed to carry.
+finish_memory_author_fields() {
+  LC_ALL=C awk '
+    BEGIN { ok=0; bad=0 }
+    /^$/ { exit }
+    /^author / {
+      line=substr($0,8)
+      if (!match(line, /> [0-9]+ [+-][0-9][0-9][0-9][0-9]$/)) { bad=1; exit }
+      gt=RSTART
+      before=substr(line,1,gt-1)
+      lt=0
+      for (i=length(before); i>=1; i--) {
+        if (substr(before,i,2) == " <") { lt=i; break }
+      }
+      tail=substr(line,gt+2)
+      split(tail,parts," ")
+      if (lt == 0 || length(parts[1]) == 0 || length(parts[2]) != 5) { bad=1; exit }
+      name=substr(before,1,lt-1)
+      email=substr(before,lt+2)
+      if (length(name) == 0) { bad=1; exit }
+      printf "%s\n%s\n%s\n%s\n",name,email,parts[1],parts[2]
+      ok=1
+      exit
+    }
+    END { if (bad || !ok) exit 1 }
+  ' "$1"
+}
+
+# Print the first raw encoding header value, if present.
+finish_memory_encoding() {
+  LC_ALL=C awk '
+    /^$/ { exit }
+    /^encoding / { print substr($0,10); exit }
+  ' "$1"
+}
+
+# Validate a byte file with git's UTF-8 oracle: strict sequence structure,
+# no overlong encodings, surrogates, codepoints above U+10FFFF, or Unicode
+# noncharacters.
+finish_utf8_valid_file() {
+  od -An -v -tu1 "$1" | awk '
+    {
+      for (i = 1; i <= NF; i++) {
+        b = $i + 0
+        if (need == 0) {
+          if (b <= 127) {
+            continue
+          } else if (b >= 194 && b <= 223) {
+            cp = b - 192; need = 1; lo = 128; hi = 191
+          } else if (b == 224) {
+            cp = b - 224; need = 2; lo = 160; hi = 191
+          } else if (b >= 225 && b <= 236) {
+            cp = b - 224; need = 2; lo = 128; hi = 191
+          } else if (b == 237) {
+            cp = b - 224; need = 2; lo = 128; hi = 159
+          } else if (b >= 238 && b <= 239) {
+            cp = b - 224; need = 2; lo = 128; hi = 191
+          } else if (b == 240) {
+            cp = b - 240; need = 3; lo = 144; hi = 191
+          } else if (b >= 241 && b <= 243) {
+            cp = b - 240; need = 3; lo = 128; hi = 191
+          } else if (b == 244) {
+            cp = b - 240; need = 3; lo = 128; hi = 143
+          } else {
+            bad = 1; exit
+          }
+        } else {
+          if (b < lo || b > hi) {
+            bad = 1; exit
+          }
+          cp = cp * 64 + b - 128
+          need--
+          lo = 128; hi = 191
+          if (need == 0) {
+            mod = cp % 65536
+            if ((cp >= 64976 && cp <= 65007) || mod == 65534 || mod == 65535) {
+              bad = 1; exit
+            }
+          }
+        }
+      }
+    }
+    END { if (bad || need != 0) exit 1 }
+  '
+}
+
+finish_encoding_is_utf8_alias() {
+  [[ "$1" =~ ^[Uu][Tt][Ff]-?8$ ]]
+}
+
+# True when body bytes fall outside printable ASCII plus LF and tab. NUL is
+# rejected before replay, so a byte-presence probe is sufficient here.
+finish_body_requires_hook_bypass() {
+  local body_file="$1" probe_file="$2"
+  LC_ALL=C tr -d '\040-\176\011\012' < "$body_file" > "$probe_file"
+  [[ -s "$probe_file" ]]
+}
+
+# Refuse NUL memory bodies before any finish mutation. Scanning compares the
+# extracted byte file with a NUL-deleted copy rather than loading it into a
+# shell string.
+finish_preflight_memory_nul() {
+  local -a shas=("$@")
+  [[ ${#shas[@]} -eq 0 ]] && return 0
+
+  local tmp_dir sha raw_file body_file stripped_file
+  local -a offenders=()
+  tmp_dir="$(mktemp -d)"
+  raw_file="$tmp_dir/object"
+  body_file="$tmp_dir/body"
+  stripped_file="$tmp_dir/body-no-nul"
+
+  for sha in "${shas[@]}"; do
+    if ! finish_memory_body_file "$sha" "$raw_file" "$body_file"; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+    LC_ALL=C tr -d '\000' < "$body_file" > "$stripped_file"
+    if ! cmp -s "$body_file" "$stripped_file"; then
+      offenders+=("$sha")
+    fi
+  done
+  rm -rf "$tmp_dir"
+
+  if [[ ${#offenders[@]} -gt 0 ]]; then
+    ui_error "Cannot replay [MEMORY] commit(s) with NUL bytes in the commit body:"
+    for sha in "${offenders[@]}"; do
+      ui_error "  $sha"
+    done
+    ui_error "git cannot create commit messages containing NUL bytes."
+    ui_info "repair the source [MEMORY] commit on '$FEATURE_LOCAL_BRANCH', or record it without replay: git shadow feature finish --mark-applied <sha>"
+    return 1
+  fi
+  return 0
+}
+
 # Collect [MEMORY] provenance already recorded on the local base.
-# Reads the finish-context global LOCAL_BASE.
+# Reads the finish-context global LOCAL_BASE. Only terminal provenance-shaped
+# lines count; inherited shaped lines earlier in the message remain content.
 finish_collect_applied() {
   APPLIED_MEMORY_SHAS=()
   APPLIED_MEMORY_PIDS=()
-  local line
-  while IFS= read -r line; do
-    [[ -z "$line" ]] && continue
-    if [[ "$line" =~ ^git-shadow-source-memory:[[:space:]]*(.+)$ ]]; then
-      APPLIED_MEMORY_SHAS+=("${BASH_REMATCH[1]}")
-    elif [[ "$line" =~ ^git-shadow-source-pid:[[:space:]]*(.+)$ ]]; then
-      APPLIED_MEMORY_PIDS+=("${BASH_REMATCH[1]}")
-    fi
-  done < <(while IFS= read -r mem_sha; do
+  local mem_sha mem_subject line value memory_value pid_value
+  local line_no memory_line pid_line base_pid
+
+  while IFS= read -r mem_sha; do
     mem_subject="$(git log -1 --format='%s' "$mem_sha")"
-    if commit_subject_is_memory "$mem_subject"; then
-      git log -1 --format='%b' "$mem_sha"
-      # Plain memory commits on the base dedup by patch-id too — a
-      # candidate cherry-picked off the base carries the same patch-id
-      # without a trailer (V306). Empty patch-ids are skipped so a blank
-      # entry can never false-match an empty-diff candidate.
-      local base_pid
-      base_pid="$(patch_id_for "$mem_sha")"
-      [[ -n "$base_pid" ]] && printf 'git-shadow-source-pid: %s\n' "$base_pid"
+    if ! commit_subject_is_memory "$mem_subject"; then
+      continue
     fi
-  done <<< "$(git log --format='%H' "$LOCAL_BASE")")
+
+    memory_value=""
+    pid_value=""
+    memory_line=0
+    pid_line=0
+    line_no=0
+    while IFS= read -r line; do
+      line_no=$((line_no + 1))
+      case "$line" in
+        git-shadow-source-memory:*)
+          value="${line#git-shadow-source-memory:}"
+          while [[ "$value" == [[:space:]]* ]]; do
+            value="${value#?}"
+          done
+          if [[ "$value" =~ [^[:space:]] ]]; then
+            memory_value="$value"
+            memory_line="$line_no"
+          fi
+          ;;
+        git-shadow-source-pid:*)
+          value="${line#git-shadow-source-pid:}"
+          while [[ "$value" == [[:space:]]* ]]; do
+            value="${value#?}"
+          done
+          if [[ "$value" =~ [^[:space:]] ]]; then
+            pid_value="$value"
+            pid_line="$line_no"
+          fi
+          ;;
+      esac
+    done < <(git log -1 --format='%b' "$mem_sha")
+
+    [[ -n "$memory_value" ]] && APPLIED_MEMORY_SHAS+=("$memory_value")
+    if [[ -n "$pid_value" && "$pid_line" -gt "$memory_line" ]]; then
+      APPLIED_MEMORY_PIDS+=("$pid_value")
+    fi
+
+    # Plain memory commits on the base dedup by patch-id too: a candidate
+    # cherry-picked off the base carries the same patch-id without a trailer.
+    # Empty patch-ids are skipped so a blank entry can never false-match an
+    # empty-diff candidate. This computed value lives outside the terminal
+    # provenance oracle.
+    base_pid="$(patch_id_for "$mem_sha")"
+    [[ -n "$base_pid" ]] && APPLIED_MEMORY_PIDS+=("$base_pid")
+  done < <(git log --format='%H' "$LOCAL_BASE")
 }
+
 
 # Print a merged-check recovery hint (V280). The remote-branch liveness probe
 # is `git ls-remote --heads origin refs/heads/<name>` — exact ref match,
@@ -407,7 +618,8 @@ finish_merge_sidecars() {
   done < <(git -C "$REPO_ROOT" diff --name-status "$sha^" "$sha" -- .git-shadow/annotations/)
 }
 
-# Stage and commit the [MEMORY] replay, recording the source SHA and patch-id.
+# Stage and commit the [MEMORY] replay, preserving source body bytes and
+# author metadata while appending fresh provenance trailers.
 finish_commit_memory() {
   local sha="$1"
   local subject memory_pid raw_subject
@@ -418,6 +630,63 @@ finish_commit_memory() {
   fi
   memory_pid="$(patch_id_for "$sha")"
 
+  local raw_file body_file message_file probe_file empty_hooks_dir
+  local subject_bytes author_name_bytes author_email_bytes
+  local author_fields author_name author_email author_time author_zone
+  local source_encoding commit_encoding encoding_file last_hex
+  local -a author_parts=()
+  raw_file="$FINISH_TMP_DIR/memory-$sha.object"
+  body_file="$FINISH_TMP_DIR/memory-$sha.body"
+  message_file="$FINISH_TMP_DIR/memory-$sha.message"
+  probe_file="$FINISH_TMP_DIR/memory-$sha.nonprintable"
+  subject_bytes="$FINISH_TMP_DIR/memory-$sha.subject-bytes"
+  author_name_bytes="$FINISH_TMP_DIR/memory-$sha.author-name-bytes"
+  author_email_bytes="$FINISH_TMP_DIR/memory-$sha.author-email-bytes"
+
+  if ! finish_memory_body_file "$sha" "$raw_file" "$body_file"; then
+    return 1
+  fi
+  if ! author_fields="$(finish_memory_author_fields "$raw_file")"; then
+    ui_error "Cannot preserve malformed author metadata on [MEMORY] commit $sha."
+    return 1
+  fi
+  mapfile -t author_parts <<< "$author_fields"
+  if [[ ${#author_parts[@]} -ne 4 ]]; then
+    ui_error "Cannot preserve malformed author metadata on [MEMORY] commit $sha."
+    return 1
+  fi
+  author_name="${author_parts[0]}"
+  author_email="${author_parts[1]}"
+  author_time="${author_parts[2]}"
+  author_zone="${author_parts[3]}"
+  source_encoding="$(finish_memory_encoding "$raw_file")"
+
+  printf '%s\n\n' "$subject" > "$message_file"
+  if [[ -s "$body_file" ]]; then
+    cat "$body_file" >> "$message_file"
+    last_hex="$(tail -c 1 "$body_file" | od -An -tx1 | tr -d ' \\n')"
+    [[ "$last_hex" != "0a" ]] && printf '\n' >> "$message_file"
+  fi
+  printf 'git-shadow-source-memory: %s\n' "$sha" >> "$message_file"
+  if [[ -n "$memory_pid" ]]; then
+    printf 'git-shadow-source-pid: %s\n' "$memory_pid" >> "$message_file"
+  fi
+
+  if [[ -n "$source_encoding" ]] && ! finish_encoding_is_utf8_alias "$source_encoding"; then
+    commit_encoding="$source_encoding"
+  else
+    printf '%s' "$subject" > "$subject_bytes"
+    printf '%s' "$author_name" > "$author_name_bytes"
+    printf '%s' "$author_email" > "$author_email_bytes"
+    commit_encoding="UTF-8"
+    for encoding_file in "$subject_bytes" "$body_file" "$author_name_bytes" "$author_email_bytes"; do
+      if ! finish_utf8_valid_file "$encoding_file"; then
+        commit_encoding="ISO-8859-1"
+        break
+      fi
+    done
+  fi
+
   sync_stage_all
   if [[ -d "$REPO_ROOT/.git-shadow/annotations" ]]; then
     git -C "$REPO_ROOT" add -f .git-shadow/annotations/
@@ -426,12 +695,20 @@ finish_commit_memory() {
     git -C "$REPO_ROOT" add -f .git-shadow/patches/
   fi
 
-  local -a commit_args=(-m "$subject" -m "git-shadow-source-memory: $sha")
-  if [[ -n "$memory_pid" ]]; then
-    commit_args+=(-m "git-shadow-source-pid: $memory_pid")
+  local -a git_args=(-c "i18n.commitEncoding=$commit_encoding")
+  if finish_body_requires_hook_bypass "$body_file" "$probe_file"; then
+    empty_hooks_dir="$FINISH_TMP_DIR/empty-hooks-$sha"
+    mkdir -p "$empty_hooks_dir"
+    git_args+=(-c "core.hooksPath=$empty_hooks_dir")
   fi
-  env GIT_SHADOW=1 git commit --allow-empty "${commit_args[@]}"
+
+  env GIT_SHADOW=1 \
+    GIT_AUTHOR_NAME="$author_name" \
+    GIT_AUTHOR_EMAIL="$author_email" \
+    GIT_AUTHOR_DATE="@$author_time $author_zone" \
+    git "${git_args[@]}" commit --allow-empty --cleanup=verbatim -F "$message_file"
 }
+
 
 # Apply the .git-shadow/patches sidecars of one [MEMORY] commit, merge its
 # annotation sidecars, record the commit, and mark it applied. Shared by the
@@ -449,7 +726,9 @@ finish_memory_commit_sidecars() {
   fi
 
   finish_merge_sidecars "$sha" "$tmp_dir"
-  finish_commit_memory "$sha"
+  if ! finish_commit_memory "$sha"; then
+    return 1
+  fi
 
   APPLIED_MEMORY_SHAS+=("$sha")
   local memory_pid
@@ -1149,6 +1428,10 @@ _finish_normal_body() {
     fi
   done
   memory_shas=("${memory_shas_unique[@]}")
+
+  if ! finish_preflight_memory_nul "${memory_shas[@]}"; then
+    return 1
+  fi
 
   # ---------------------------------------------------------------------------
   # Apply the public base net diff to the local base.

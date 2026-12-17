@@ -405,6 +405,15 @@ This command:
 * creates a new `[CHECKPOINT]` on `main@local` (skipped when the `main@local` tip already is a `[CHECKPOINT]` covering the current public head, e.g. on a retry)
 * deletes the feature branches
 
+Memory replay preserves the original commit body bytes and author name,
+email, and date; committer metadata stays fresh. Fresh
+`git-shadow-source-memory` / `git-shadow-source-pid` provenance trailers are
+appended after the copied body. A body containing NUL cannot be represented
+in a new git commit, so finish refuses it before making any change.
+`--mark-applied <sha>` is different: it records a fresh empty provenance
+assertion with subject and trailers only, without replaying or preserving
+the source body/authorship.
+
 (every branch naming is configurable inside your own `.env` file)
 
 ---

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `feature finish` memory replay now preserves the original commit body bytes and author name/email/date, appending fresh provenance trailers instead of replacing the message with subject-only provenance; bodies containing NUL are refused before finish mutates the repository. `--mark-applied` remains a fresh provenance-only assertion.
+
 ## [1.6.0] — 2026-10-17
 
 ### Added

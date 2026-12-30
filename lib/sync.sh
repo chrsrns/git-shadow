@@ -118,7 +118,7 @@ sync_apply_range() {
   local end="$2"
   local root
   root="$(repo_root)"
-  git -C "$root" diff "$start".."$end" | git -C "$root" apply --3way
+  git -C "$root" diff --binary --full-index "$start".."$end" | git -C "$root" apply --3way
 }
 
 # Apply the net diff from start..end, stage the changes (excluding

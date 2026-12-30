@@ -72,6 +72,34 @@ teardown() {
   [[ "$subject" == "[CHECKPOINT]"* ]]
 }
 
+@test "base sync applies a public commit that modifies a binary file" {
+  git checkout -q main
+  printf '\x00\x01\x02binary-one' > blob.bin
+  git add blob.bin
+  GIT_SHADOW=1 git commit -q -m "add binary"
+
+  git checkout -q -b main@local
+  git shadow base sync
+
+  git checkout -q main
+  printf '\x00\xff\x10binary-two-different' > blob.bin
+  git add blob.bin
+  GIT_SHADOW=1 git commit -q -m "change binary"
+
+  git checkout -q main@local
+  run git shadow base sync
+  [ "$status" -eq 0 ]
+
+  # Working tree blob must match the public blob byte-exact.
+  public_blob="$(git rev-parse main:blob.bin)"
+  [ "$(git hash-object blob.bin)" = "$public_blob" ]
+
+  # A [SYNC] commit and a [CHECKPOINT] must exist.
+  git log --format='%s' main@local | grep -q '^\[SYNC\]'
+  subject="$(git log -1 --format='%s' main@local)"
+  [[ "$subject" == "[CHECKPOINT]"* ]]
+}
+
 @test "base sync --recover handles an amended public commit" {
   git checkout -q -b main@local
   git shadow base sync
